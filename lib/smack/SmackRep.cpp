@@ -13,7 +13,9 @@
 #include "smack/Naming.h"
 #include "smack/Regions.h"
 #include "smack/SmackWarnings.h"
+#include "smack/Staged.h"
 
+#include <functional>
 #include <list>
 #include <queue>
 #include <set>
@@ -1027,42 +1029,77 @@ const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
   return Stmt::call(name, {x, y}, {r});
 }
 
-// With --rewrite-bitwise-ops in the integer encodings, a shift by a constant
-// amount below the width is exact linear arithmetic: shl is x * 2^k mod 2^w,
-// lshr is (x mod 2^w) div 2^k, and ashr divides the signed reading of x by
-// 2^k, since div rounds down for a positive divisor just as ashr does.
-const Expr *SmackRep::constantShift(const llvm::BinaryOperator *BO) {
+// The integer model of x << y, x >> y and x >>a y on w bits, written once
+// over staged values. An amount k in [0, w) is exact linear arithmetic: shl
+// is x * 2^k mod 2^w, lshr is (x mod 2^w) div 2^k, and ashr divides the
+// signed reading of x by 2^k, since div rounds down for a positive divisor
+// just as ashr does. Any other amount gives what SMT-LIB's bit-vector shifts
+// give, as in the bit-vector encoding: 0, or the sign bit repeated for ashr.
+// A static amount selects its case while SMACK runs; a dynamic one becomes a
+// case split in the generated Boogie.
+static Staged shiftModel(unsigned opcode, const Staged &x, const Staged &y,
+                         unsigned w, const StagedOps &O) {
+  const Staged P = Staged::pow2(w), half = Staged::pow2(w - 1);
+  auto atK = [&](unsigned k) -> Staged {
+    if (opcode == Instruction::Shl)
+      return O.mod(O.mul(x, Staged::pow2(k)), P);
+    Staged ux = O.mod(x, P);
+    if (opcode == Instruction::LShr)
+      return O.div(ux, Staged::pow2(k));
+    Staged sx = O.ite(
+        O.gte(ux, half), [&] { return O.sub(ux, P); }, [&] { return ux; });
+    return O.div(sx, Staged::pow2(k));
+  };
+  auto outOfRange = [&]() -> Staged {
+    if (opcode != Instruction::AShr)
+      return Staged::num(0);
+    return O.ite(
+        O.gte(O.mod(x, P), half), [] { return Staged::num(-1); },
+        [] { return Staged::num(0); });
+  };
+  std::function<Staged(unsigned)> from = [&](unsigned k) -> Staged {
+    if (k == w)
+      return outOfRange();
+    return O.ite(
+        O.eq(y, Staged::num(k)), [&] { return atK(k); },
+        [&] { return from(k + 1); });
+  };
+  return from(0);
+}
+
+// With --rewrite-bitwise-ops in the integer encodings, every scalar shift
+// goes through shiftModel. A constant amount folds to one case. A variable
+// amount calls a procedure whose body is the whole case split, so Corral
+// expands it only for a counterexample that passes through the call.
+const Stmt *SmackRep::shift(const llvm::BinaryOperator *BO) {
   if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise ||
       !BO->isShift())
     return nullptr;
   auto T = BO->getType();
-  auto C = dyn_cast<ConstantInt>(BO->getOperand(1));
-  if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1 || !C)
+  if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
     return nullptr;
   unsigned w = T->getIntegerBitWidth();
-  if (C->getValue().uge(w))
-    return nullptr;
-  unsigned k = C->getZExtValue();
-  auto pow2 = [w](unsigned i) -> const Expr * {
-    return new IntLit(llvm::toString(APInt::getOneBitSet(w + 1, i), 10, false));
-  };
-  // BinExpr prints Div and Mod as / and %, which Boogie does not take on
-  // integers, so go through the prelude's div and mod builtins.
-  std::string div = opName("$idiv", {T}), mod = opName("$smod", {T});
+  unsigned opcode = BO->getOpcode();
+  StagedOps O(opName("$smod", {T}), opName("$idiv", {T}));
   const Expr *x = expr(BO->getOperand(0), true);
-  const Expr *ux = Expr::fn(mod, x, pow2(w));
-  switch (BO->getOpcode()) {
-  case Instruction::Shl:
-    return Expr::fn(mod, new BinExpr(BinExpr::Times, x, pow2(k)), pow2(w));
-  case Instruction::LShr:
-    return Expr::fn(div, ux, pow2(k));
-  default: {
-    const Expr *sx =
-        Expr::ifThenElse(new BinExpr(BinExpr::Gte, ux, pow2(w - 1)),
-                         new BinExpr(BinExpr::Minus, ux, pow2(w)), ux);
-    return Expr::fn(div, sx, pow2(k));
+  std::string r = naming->get(*BO);
+
+  if (auto C = dyn_cast<ConstantInt>(BO->getOperand(1)))
+    return Stmt::assign(
+        Expr::id(r),
+        shiftModel(opcode, x, Staged::unsignedOf(C->getValue()), w, O).expr());
+
+  std::string ty = type(T);
+  std::string name = Naming::INSTRUCTION_TABLE.at(opcode) + ".proc." + ty;
+  if (!auxDecls.count(name)) {
+    std::stringstream s;
+    s << "procedure " << name << "($x: " << ty << ", $y: " << ty
+      << ") returns ($r: " << ty << ")\n{\n  $r := "
+      << shiftModel(opcode, Expr::id("$x"), Expr::id("$y"), w, O).expr()
+      << ";\n}";
+    addAuxiliaryDeclaration(Decl::code(name, s.str()));
   }
-  }
+  return Stmt::call(name, {x, expr(BO->getOperand(1), true)}, {r});
 }
 
 bool SmackRep::isFpArithOp(llvm::Instruction *I) {

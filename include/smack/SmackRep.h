@@ -167,7 +167,7 @@ public:
 
   bool isBitwiseOp(llvm::Instruction *I);
   const Stmt *bitwiseCall(const llvm::BinaryOperator *BO);
-  const Expr *constantShift(const llvm::BinaryOperator *BO);
+  const Stmt *shift(const llvm::BinaryOperator *BO);
   bool isFpArithOp(llvm::Instruction *I);
 
   const Expr *bop(const llvm::BinaryOperator *BO);

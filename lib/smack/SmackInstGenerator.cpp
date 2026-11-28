@@ -680,8 +680,8 @@ void SmackInstGenerator::visitBinaryOperator(llvm::BinaryOperator &I) {
     emit(S);
     return;
   }
-  if (auto E = rep->constantShift(&I)) {
-    emit(Stmt::assign(rep->expr(&I), E));
+  if (auto S = rep->shift(&I)) {
+    emit(S);
     return;
   }
   if (rep->isBitwiseOp(&I)) {
@@ -690,11 +690,9 @@ void SmackInstGenerator::visitBinaryOperator(llvm::BinaryOperator &I) {
       T = VT->getElementType();
     if (T->isIntegerTy() && T->getIntegerBitWidth() > 1) {
       // --rewrite-bitwise-ops models and/or/xor, also element-wise on
-      // vectors, and scalar shifts by a constant amount below the width.
-      auto C = dyn_cast<ConstantInt>(I.getOperand(1));
+      // vectors, and scalar shifts.
       bool rewritable =
-          I.isBitwiseLogicOp() || (!isa<FixedVectorType>(I.getType()) && C &&
-                                   C->getValue().ult(T->getIntegerBitWidth()));
+          I.isBitwiseLogicOp() || !isa<FixedVectorType>(I.getType());
       if (rewritable)
         SmackWarnings::warnOverApproximate(
             std::string("bitwise operation ") + I.getOpcodeName(),
