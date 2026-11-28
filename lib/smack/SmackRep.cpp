@@ -976,10 +976,13 @@ bool SmackRep::isBitwiseOp(llvm::Instruction *I) {
   return I->isShift() || I->isBitwiseLogicOp();
 }
 
-// With --rewrite-bitwise-ops in the integer encodings, model and/or/xor as a
-// call to a procedure whose body is the exact bit-by-bit sum. Corral leaves a
-// call it has not inlined unconstrained and inlines it only when a
-// counterexample passes through it.
+// With --rewrite-bitwise-ops in the integer encodings, a scalar and, or or
+// xor becomes a call to a procedure, emitted once per operation and width,
+// whose body applies the prelude's exact model of the operation. Corral leaves
+// a call it has not inlined unconstrained and inlines it only when a
+// counterexample passes through it, so an operation costs nothing until it
+// matters. An xor with all ones, which is how LLVM writes ~x, is
+// (2^w - 1) - (x mod 2^w) and needs no call.
 const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
   if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise)
     return nullptr;
@@ -992,31 +995,36 @@ const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
     return nullptr;
 
   unsigned width = T->getIntegerBitWidth();
+  const Expr *x = expr(BO->getOperand(0), true);
+  const Expr *y = expr(BO->getOperand(1), true);
+  std::string r = naming->get(*BO);
+
+  if (opcode == Instruction::Xor)
+    for (unsigned k = 0; k < 2; ++k) {
+      auto C = dyn_cast<ConstantInt>(BO->getOperand(k));
+      if (C && C->getValue().isAllOnes()) {
+        auto modulus = new IntLit(
+            llvm::toString(APInt::getOneBitSet(width + 1, width), 10, false));
+        auto ones =
+            new IntLit(llvm::toString(APInt::getAllOnes(width), 10, false));
+        return Stmt::assign(
+            Expr::id(r),
+            new BinExpr(BinExpr::Minus, ones,
+                        Expr::fn(opName("$smod", {T}), k ? x : y, modulus)));
+      }
+    }
+
   std::string ty = type(T);
   std::string name = Naming::INSTRUCTION_TABLE.at(opcode) + ".proc." + ty;
   if (!auxDecls.count(name)) {
     std::stringstream s;
     s << "procedure " << name << "($x: " << ty << ", $y: " << ty
-      << ") returns ($r: " << ty << ")\n{\n  $r := 0";
-    for (unsigned i = 0; i < width; ++i) {
-      // bit i of v is set iff v mod 2^(i+1) >= 2^i
-      std::string lo =
-          llvm::toString(APInt::getOneBitSet(width + 1, i), 10, false);
-      std::string hi =
-          llvm::toString(APInt::getOneBitSet(width + 1, i + 1), 10, false);
-      std::string bx = "($x mod " + hi + " >= " + lo + ")";
-      std::string by = "($y mod " + hi + " >= " + lo + ")";
-      std::string cond = opcode == Instruction::And  ? bx + " && " + by
-                         : opcode == Instruction::Or ? bx + " || " + by
-                                                     : bx + " != " + by;
-      s << "\n    + (if " << cond << " then " << lo << " else 0)";
-    }
-    s << ";\n}";
+      << ") returns ($r: " << ty
+      << ")\n{\n  $r := " << opName(Naming::INSTRUCTION_TABLE.at(opcode), {T})
+      << "($x, $y);\n}";
     addAuxiliaryDeclaration(Decl::code(name, s.str()));
   }
-  return Stmt::call(
-      name, {expr(BO->getOperand(0), true), expr(BO->getOperand(1), true)},
-      {naming->get(*BO)});
+  return Stmt::call(name, {x, y}, {r});
 }
 
 // With --rewrite-bitwise-ops in the integer encodings, a shift by a constant

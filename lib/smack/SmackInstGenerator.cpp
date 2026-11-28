@@ -689,12 +689,12 @@ void SmackInstGenerator::visitBinaryOperator(llvm::BinaryOperator &I) {
     if (auto VT = dyn_cast<FixedVectorType>(T))
       T = VT->getElementType();
     if (T->isIntegerTy() && T->getIntegerBitWidth() > 1) {
-      // --rewrite-bitwise-ops models scalar and/or/xor and shifts by a
-      // constant amount below the width.
+      // --rewrite-bitwise-ops models and/or/xor, also element-wise on
+      // vectors, and scalar shifts by a constant amount below the width.
       auto C = dyn_cast<ConstantInt>(I.getOperand(1));
-      bool rewritable = !isa<FixedVectorType>(I.getType()) &&
-                        (I.isBitwiseLogicOp() ||
-                         (C && C->getValue().ult(T->getIntegerBitWidth())));
+      bool rewritable =
+          I.isBitwiseLogicOp() || (!isa<FixedVectorType>(I.getType()) && C &&
+                                   C->getValue().ult(T->getIntegerBitWidth()));
       if (rewritable)
         SmackWarnings::warnOverApproximate(
             std::string("bitwise operation ") + I.getOpcodeName(),

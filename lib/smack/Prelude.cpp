@@ -3,6 +3,7 @@
 #include "smack/Regions.h"
 #include "smack/SmackOptions.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Casting.h"
 
 #include <functional>
@@ -286,13 +287,16 @@ struct IntOpGen::IntArithOp : public IntOp {
       // return builtinOp(name, makeBuiltinAttr(op.substr(1)), {type},
       return builtinOp(name, ((IntOp::attrT)bop->func)(opName), {type},
                        makeIntVars(arity, type), type);
-    else if (auto iop = dyn_cast<InlinedOp<IntOp::exprT>>(intOp))
+    else if (auto iop = dyn_cast<InlinedOp<IntOp::exprT>>(intOp)) {
       // inlined int functions
       // e.g.: function {:inline} $add.i1(i1: i1, i2: i1) returns (i1) { (i1 +
       // i2) }
-      return inlinedOp(name, {type}, makeIntVars(arity, type), type,
-                       ((IntOp::exprT)iop->func)(size));
-    else
+      // A generator may return no body for a width it does not model, which
+      // leaves that width uninterpreted.
+      if (auto body = ((IntOp::exprT)iop->func)(size))
+        return inlinedOp(name, {type}, makeIntVars(arity, type), type, body);
+      return uninterpretedOp(name, {type}, makeIntVars(arity, type), type);
+    } else
       // uninterpreted int functions
       // e.g.: function $not.i1(i1: i1) returns (i1);
       return uninterpretedOp(name, {type}, makeIntVars(arity, type), type);
@@ -336,6 +340,52 @@ struct IntOpGen::IntArithOp : public IntOp {
   // generate inlined int arithmetic function body such as `i1+i2`
   template <BinExpr::Binary OP> static const Expr *intArithExpr(unsigned size) {
     return new BinExpr(OP, makeIntVarExpr(1), makeIntVarExpr(2));
+  }
+
+  static const Expr *pow2(unsigned size, unsigned k) {
+    return new IntLit(
+        llvm::toString(llvm::APInt::getOneBitSet(size + 2, k), 10, false));
+  }
+
+  // With --rewrite-bitwise-ops, the exact integer model of and: bit k of v is
+  // set iff v mod 2^(k+1) >= 2^k, and the result adds 2^k for each bit set in
+  // both operands. The sum lies in [0, 2^size), and mod gives a negative
+  // operand its two's-complement bits. Width 1 keeps the uninterpreted
+  // function and its axioms.
+  static const Expr *intAndExpr(unsigned size) {
+    if (size <= 1)
+      return nullptr;
+    std::string mod = indexedName("$smod", {getIntTypeName(size)});
+    auto bit = [&](unsigned i, unsigned k) {
+      return new BinExpr(BinExpr::Gte,
+                         Expr::fn(mod, makeIntVarExpr(i), pow2(size, k + 1)),
+                         pow2(size, k));
+    };
+    const Expr *body = Expr::lit(0ULL);
+    for (unsigned k = 0; k < size; ++k)
+      body = new BinExpr(
+          BinExpr::Plus, body,
+          Expr::ifThenElse(new BinExpr(BinExpr::And, bit(1, k), bit(2, k)),
+                           pow2(size, k), Expr::lit(0ULL)));
+    return body;
+  }
+
+  // or and xor over and, as z3 and cvc5 build them when they int-blast:
+  // x | y = x + y - (x & y) and x ^ y = x + y - 2 (x & y), with the operands
+  // taken mod 2^size.
+  template <bool XOR> static const Expr *intOrXorExpr(unsigned size) {
+    if (size <= 1)
+      return nullptr;
+    std::string type = getIntTypeName(size);
+    std::string mod = indexedName("$smod", {type});
+    const Expr *a = Expr::fn(indexedName("$and", {type}), makeIntVarExpr(1),
+                             makeIntVarExpr(2));
+    const Expr *sum = new BinExpr(
+        BinExpr::Plus, Expr::fn(mod, makeIntVarExpr(1), pow2(size, size)),
+        Expr::fn(mod, makeIntVarExpr(2), pow2(size, size)));
+    return new BinExpr(BinExpr::Minus, sum,
+                       XOR ? new BinExpr(BinExpr::Times, Expr::lit(2ULL), a)
+                           : a);
   }
 
   // generate inlined bv min/max function body such as
@@ -489,9 +539,24 @@ void IntOpGen::generateArithOps(std::stringstream &s) const {
       {"shl", 2, uninterpretedOp, bvBuiltinOp, false},
       {"lshr", 2, uninterpretedOp, bvBuiltinOp, false},
       {"ashr", 2, uninterpretedOp, bvBuiltinOp, false},
-      {"and", 2, uninterpretedOp, bvBuiltinOp, false},
-      {"or", 2, uninterpretedOp, bvBuiltinOp, false},
-      {"xor", 2, uninterpretedOp, bvBuiltinOp, false},
+      {"and", 2,
+       SmackOptions::RewriteBitwiseOps
+           ? static_cast<Op *>(
+                 new InlinedOp<IntOp::exprT>(IntOpGen::IntArithOp::intAndExpr))
+           : uninterpretedOp,
+       bvBuiltinOp, false},
+      {"or", 2,
+       SmackOptions::RewriteBitwiseOps
+           ? static_cast<Op *>(new InlinedOp<IntOp::exprT>(
+                 IntOpGen::IntArithOp::intOrXorExpr<false>))
+           : uninterpretedOp,
+       bvBuiltinOp, false},
+      {"xor", 2,
+       SmackOptions::RewriteBitwiseOps
+           ? static_cast<Op *>(new InlinedOp<IntOp::exprT>(
+                 IntOpGen::IntArithOp::intOrXorExpr<true>))
+           : uninterpretedOp,
+       bvBuiltinOp, false},
       {"nand", 2, uninterpretedOp, bvBuiltinOp, false},
       {"not", 1, uninterpretedOp, bvBuiltinOp, false},
       {"tos", 1,
