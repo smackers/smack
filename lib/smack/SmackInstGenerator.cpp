@@ -680,6 +680,10 @@ void SmackInstGenerator::visitBinaryOperator(llvm::BinaryOperator &I) {
     emit(S);
     return;
   }
+  if (auto E = rep->constantShift(&I)) {
+    emit(Stmt::assign(rep->expr(&I), E));
+    return;
+  }
   if (rep->isBitwiseOp(&I)) {
     auto T = I.getType();
     if (auto VT = dyn_cast<FixedVectorType>(T))

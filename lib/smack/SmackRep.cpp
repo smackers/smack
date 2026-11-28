@@ -1019,6 +1019,44 @@ const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
       {naming->get(*BO)});
 }
 
+// With --rewrite-bitwise-ops in the integer encodings, a shift by a constant
+// amount below the width is exact linear arithmetic: shl is x * 2^k mod 2^w,
+// lshr is (x mod 2^w) div 2^k, and ashr divides the signed reading of x by
+// 2^k, since div rounds down for a positive divisor just as ashr does.
+const Expr *SmackRep::constantShift(const llvm::BinaryOperator *BO) {
+  if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise ||
+      !BO->isShift())
+    return nullptr;
+  auto T = BO->getType();
+  auto C = dyn_cast<ConstantInt>(BO->getOperand(1));
+  if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1 || !C)
+    return nullptr;
+  unsigned w = T->getIntegerBitWidth();
+  if (C->getValue().uge(w))
+    return nullptr;
+  unsigned k = C->getZExtValue();
+  auto pow2 = [w](unsigned i) -> const Expr * {
+    return new IntLit(llvm::toString(APInt::getOneBitSet(w + 1, i), 10, false));
+  };
+  // BinExpr prints Div and Mod as / and %, which Boogie does not take on
+  // integers, so go through the prelude's div and mod builtins.
+  std::string div = opName("$idiv", {T}), mod = opName("$smod", {T});
+  const Expr *x = expr(BO->getOperand(0), true);
+  const Expr *ux = Expr::fn(mod, x, pow2(w));
+  switch (BO->getOpcode()) {
+  case Instruction::Shl:
+    return Expr::fn(mod, new BinExpr(BinExpr::Times, x, pow2(k)), pow2(w));
+  case Instruction::LShr:
+    return Expr::fn(div, ux, pow2(k));
+  default: {
+    const Expr *sx =
+        Expr::ifThenElse(new BinExpr(BinExpr::Gte, ux, pow2(w - 1)),
+                         new BinExpr(BinExpr::Minus, ux, pow2(w)), ux);
+    return Expr::fn(div, sx, pow2(k));
+  }
+  }
+}
+
 bool SmackRep::isFpArithOp(llvm::Instruction *I) {
   return isFpArithOp(I->getOpcode());
 }
