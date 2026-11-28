@@ -6,6 +6,7 @@
 #include "smack/CodifyStaticInits.h"
 #include "smack/SmackOptions.h"
 #include "smack/VectorOperations.h"
+#include "llvm/ADT/StringExtras.h"
 
 #include "smack/BoogieAst.h"
 #include "smack/Debug.h"
@@ -973,6 +974,49 @@ const Expr *SmackRep::cast(unsigned opcode, const llvm::Value *v,
 
 bool SmackRep::isBitwiseOp(llvm::Instruction *I) {
   return I->isShift() || I->isBitwiseLogicOp();
+}
+
+// With --rewrite-bitwise-ops in the integer encodings, model and/or/xor as a
+// call to a procedure whose body is the exact bit-by-bit sum. Corral leaves a
+// call it has not inlined unconstrained and inlines it only when a
+// counterexample passes through it.
+const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
+  if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise)
+    return nullptr;
+  auto opcode = BO->getOpcode();
+  if (opcode != Instruction::And && opcode != Instruction::Or &&
+      opcode != Instruction::Xor)
+    return nullptr;
+  auto T = BO->getType();
+  if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
+    return nullptr;
+
+  unsigned width = T->getIntegerBitWidth();
+  std::string ty = type(T);
+  std::string name = Naming::INSTRUCTION_TABLE.at(opcode) + ".proc." + ty;
+  if (!auxDecls.count(name)) {
+    std::stringstream s;
+    s << "procedure " << name << "($x: " << ty << ", $y: " << ty
+      << ") returns ($r: " << ty << ")\n{\n  $r := 0";
+    for (unsigned i = 0; i < width; ++i) {
+      // bit i of v is set iff v mod 2^(i+1) >= 2^i
+      std::string lo =
+          llvm::toString(APInt::getOneBitSet(width + 1, i), 10, false);
+      std::string hi =
+          llvm::toString(APInt::getOneBitSet(width + 1, i + 1), 10, false);
+      std::string bx = "($x mod " + hi + " >= " + lo + ")";
+      std::string by = "($y mod " + hi + " >= " + lo + ")";
+      std::string cond = opcode == Instruction::And  ? bx + " && " + by
+                         : opcode == Instruction::Or ? bx + " || " + by
+                                                     : bx + " != " + by;
+      s << "\n    + (if " << cond << " then " << lo << " else 0)";
+    }
+    s << ";\n}";
+    addAuxiliaryDeclaration(Decl::code(name, s.str()));
+  }
+  return Stmt::call(
+      name, {expr(BO->getOperand(0), true), expr(BO->getOperand(1), true)},
+      {naming->get(*BO)});
 }
 
 bool SmackRep::isFpArithOp(llvm::Instruction *I) {

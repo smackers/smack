@@ -676,6 +676,10 @@ void SmackInstGenerator::visitUnreachableInst(llvm::UnreachableInst &ii) {
 
 void SmackInstGenerator::visitBinaryOperator(llvm::BinaryOperator &I) {
   processInstruction(I);
+  if (auto S = rep->bitwiseCall(&I)) {
+    emit(S);
+    return;
+  }
   if (rep->isBitwiseOp(&I)) {
     auto T = I.getType();
     if (auto VT = dyn_cast<FixedVectorType>(T))

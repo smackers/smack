@@ -166,6 +166,7 @@ public:
   const Expr *cast(const llvm::ConstantExpr *CE);
 
   bool isBitwiseOp(llvm::Instruction *I);
+  const Stmt *bitwiseCall(const llvm::BinaryOperator *BO);
   bool isFpArithOp(llvm::Instruction *I);
 
   const Expr *bop(const llvm::BinaryOperator *BO);
