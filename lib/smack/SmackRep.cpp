@@ -1035,11 +1035,14 @@ const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
 // signed reading of x by 2^k, since div rounds down for a positive divisor
 // just as ashr does. Any other amount gives what SMT-LIB's bit-vector shifts
 // give, as in the bit-vector encoding: 0, or the sign bit repeated for ashr.
-// A static amount selects its case while SMACK runs; a dynamic one becomes a
-// case split in the generated Boogie.
+// The amount is read mod 2^w, as x is: in the unwrapped encoding it can lie
+// outside [0, 2^w) and still stand for its low w bits. A static amount
+// selects its case while SMACK runs; a dynamic one becomes a case split in
+// the generated Boogie.
 static Staged shiftModel(unsigned opcode, const Staged &x, const Staged &y,
                          unsigned w, const StagedOps &O) {
   const Staged P = Staged::pow2(w), half = Staged::pow2(w - 1);
+  const Staged amount = O.mod(y, P);
   auto atK = [&](unsigned k) -> Staged {
     if (opcode == Instruction::Shl)
       return O.mod(O.mul(x, Staged::pow2(k)), P);
@@ -1061,7 +1064,7 @@ static Staged shiftModel(unsigned opcode, const Staged &x, const Staged &y,
     if (k == w)
       return outOfRange();
     return O.ite(
-        O.eq(y, Staged::num(k)), [&] { return atK(k); },
+        O.eq(amount, Staged::num(k)), [&] { return atK(k); },
         [&] { return from(k + 1); });
   };
   return from(0);

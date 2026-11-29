@@ -23,5 +23,12 @@ int main(void) {
   long s = __VERIFIER_nondet_long();
   assume(s == -8);
   assert((s >> n) < 0);
+
+  // an amount that wrapped around shifts by its low bits: m is 2 in C, while
+  // the unwrapped encoding computes 2^32 + 2
+  unsigned big = __VERIFIER_nondet_unsigned_int();
+  assume(big >= 4294967295u);
+  unsigned m = big + 3;
+  assert((1u << m) == 4);
   return 0;
 }

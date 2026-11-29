@@ -20,6 +20,11 @@ int main(void) {
   long s = __VERIFIER_nondet_long();
   assume(s == -8);
   cond = cond || ((s >> n) >= 0);
+
+  unsigned big = __VERIFIER_nondet_unsigned_int();
+  assume(big >= 4294967295u);
+  unsigned m = big + 3;
+  cond = cond || ((1u << m) != 4);
   assert(cond);
   return 0;
 }
