@@ -287,14 +287,17 @@ struct IntOpGen::IntArithOp : public IntOp {
       // return builtinOp(name, makeBuiltinAttr(op.substr(1)), {type},
       return builtinOp(name, ((IntOp::attrT)bop->func)(opName), {type},
                        makeIntVars(arity, type), type);
-    else if (auto iop = dyn_cast<InlinedOp<IntOp::exprT>>(intOp)) {
+    else if (auto iop = dyn_cast<InlinedOp<IntOp::exprT>>(intOp))
       // inlined int functions
       // e.g.: function {:inline} $add.i1(i1: i1, i2: i1) returns (i1) { (i1 +
       // i2) }
-      // A generator may return no body for a width it does not model, which
-      // leaves that width uninterpreted.
-      if (auto body = ((IntOp::exprT)iop->func)(size))
-        return inlinedOp(name, {type}, makeIntVars(arity, type), type, body);
+      return inlinedOp(name, {type}, makeIntVars(arity, type), type,
+                       ((IntOp::exprT)iop->func)(size));
+    else if (auto pop = dyn_cast<PartialInlinedOp>(intOp)) {
+      // inlined where the generator has a body for the width, uninterpreted
+      // elsewhere
+      if (auto body = pop->func(size))
+        return inlinedOp(name, {type}, makeIntVars(arity, type), type, *body);
       return uninterpretedOp(name, {type}, makeIntVars(arity, type), type);
     } else
       // uninterpreted int functions
@@ -352,9 +355,9 @@ struct IntOpGen::IntArithOp : public IntOp {
   // both operands. The sum lies in [0, 2^size), and mod gives a negative
   // operand its two's-complement bits. Width 1 keeps the uninterpreted
   // function and its axioms.
-  static const Expr *intAndExpr(unsigned size) {
+  static llvm::Optional<const Expr *> intAndExpr(unsigned size) {
     if (size <= 1)
-      return nullptr;
+      return llvm::None;
     std::string mod = indexedName("$smod", {getIntTypeName(size)});
     auto bit = [&](unsigned i, unsigned k) {
       return new BinExpr(BinExpr::Gte,
@@ -373,9 +376,10 @@ struct IntOpGen::IntArithOp : public IntOp {
   // or and xor over and, as z3 and cvc5 build them when they int-blast:
   // x | y = x + y - (x & y) and x ^ y = x + y - 2 (x & y), with the operands
   // taken mod 2^size.
-  template <bool XOR> static const Expr *intOrXorExpr(unsigned size) {
+  template <bool XOR>
+  static llvm::Optional<const Expr *> intOrXorExpr(unsigned size) {
     if (size <= 1)
-      return nullptr;
+      return llvm::None;
     std::string type = getIntTypeName(size);
     std::string mod = indexedName("$smod", {type});
     const Expr *a = Expr::fn(indexedName("$and", {type}), makeIntVarExpr(1),
@@ -511,6 +515,13 @@ void IntOpGen::generateArithOps(std::stringstream &s) const {
   const auto bvBuiltinOp = new BuiltinOp<IntOp::attrT>(IntOp::bvAttrFunc);
   const auto intBuiltinOp = new BuiltinOp<IntOp::attrT>(IntOp::intAttrFunc);
   const auto uninterpretedOp = new UninterpretedOp();
+  // and, or and xor are exact with --rewrite-bitwise-ops, and uninterpreted
+  // without it
+  auto bitwiseOp = [&](PartialInlinedOp::exprT exact) -> Op * {
+    if (SmackOptions::RewriteBitwiseOps)
+      return new PartialInlinedOp(exact);
+    return uninterpretedOp;
+  };
   const std::vector<IntOpGen::IntArithOp> intArithOpTable{
       {"add", 2,
        new InlinedOp<IntOp::exprT>(
@@ -539,23 +550,11 @@ void IntOpGen::generateArithOps(std::stringstream &s) const {
       {"shl", 2, uninterpretedOp, bvBuiltinOp, false},
       {"lshr", 2, uninterpretedOp, bvBuiltinOp, false},
       {"ashr", 2, uninterpretedOp, bvBuiltinOp, false},
-      {"and", 2,
-       SmackOptions::RewriteBitwiseOps
-           ? static_cast<Op *>(
-                 new InlinedOp<IntOp::exprT>(IntOpGen::IntArithOp::intAndExpr))
-           : uninterpretedOp,
+      {"and", 2, bitwiseOp(IntOpGen::IntArithOp::intAndExpr), bvBuiltinOp,
+       false},
+      {"or", 2, bitwiseOp(IntOpGen::IntArithOp::intOrXorExpr<false>),
        bvBuiltinOp, false},
-      {"or", 2,
-       SmackOptions::RewriteBitwiseOps
-           ? static_cast<Op *>(new InlinedOp<IntOp::exprT>(
-                 IntOpGen::IntArithOp::intOrXorExpr<false>))
-           : uninterpretedOp,
-       bvBuiltinOp, false},
-      {"xor", 2,
-       SmackOptions::RewriteBitwiseOps
-           ? static_cast<Op *>(new InlinedOp<IntOp::exprT>(
-                 IntOpGen::IntArithOp::intOrXorExpr<true>))
-           : uninterpretedOp,
+      {"xor", 2, bitwiseOp(IntOpGen::IntArithOp::intOrXorExpr<true>),
        bvBuiltinOp, false},
       {"nand", 2, uninterpretedOp, bvBuiltinOp, false},
       {"not", 1, uninterpretedOp, bvBuiltinOp, false},

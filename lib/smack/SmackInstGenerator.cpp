@@ -677,11 +677,11 @@ void SmackInstGenerator::visitUnreachableInst(llvm::UnreachableInst &ii) {
 void SmackInstGenerator::visitBinaryOperator(llvm::BinaryOperator &I) {
   processInstruction(I);
   if (auto S = rep->bitwiseCall(&I)) {
-    emit(S);
+    emit(*S);
     return;
   }
   if (auto S = rep->shift(&I)) {
-    emit(S);
+    emit(*S);
     return;
   }
   if (rep->isBitwiseOp(&I)) {
@@ -1443,11 +1443,11 @@ void SmackInstGenerator::visitIntrinsicInst(llvm::IntrinsicInst &ii) {
         Value *arg = ci->getArgOperand(0);
         auto width = arg->getType()->getIntegerBitWidth();
         auto var = rep->expr(arg);
-        const Expr *body = nullptr;
         auto type = rep->type(arg->getType());
+        const Expr *body =
+            SmackOptions::BitPrecise ? Expr::lit(0, width) : Expr::lit(0ull);
 
         if (SmackOptions::BitPrecise) { // Bitvector mode
-          body = Expr::lit(0, width);
           for (unsigned i = 0; i < width; ++i) {
             body = Expr::fn(indexedName("$add", {type}),
                             Expr::fn(indexedName("$zext", {"bv1", type}),
@@ -1455,7 +1455,6 @@ void SmackInstGenerator::visitIntrinsicInst(llvm::IntrinsicInst &ii) {
                             body);
           }
         } else { // Otherwise, try with the integer encoding
-          body = Expr::lit(0ull);
           for (unsigned i = 0; i < width; ++i) {
             auto quotient =
                 Expr::fn(indexedName("$udiv", {type}), var,

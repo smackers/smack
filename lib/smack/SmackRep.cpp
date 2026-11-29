@@ -1000,7 +1000,7 @@ static const Expr *constantMaskOp(unsigned opcode, const Expr *x,
     if (lo > 0)
       coef[lo] -= s;
   }
-  const Expr *e = nullptr;
+  llvm::Optional<const Expr *> e;
   if (opcode != Instruction::And && !m.isZero())
     e = new IntLit(llvm::toString(m, 10, false));
   for (auto it = coef.rbegin(); it != coef.rend(); ++it) {
@@ -1015,9 +1015,9 @@ static const Expr *constantMaskOp(unsigned opcode, const Expr *x,
     if (!e)
       e = c > 0 ? t : new BinExpr(BinExpr::Minus, Expr::lit(0ULL), t);
     else
-      e = new BinExpr(c > 0 ? BinExpr::Plus : BinExpr::Minus, e, t);
+      e = new BinExpr(c > 0 ? BinExpr::Plus : BinExpr::Minus, *e, t);
   }
-  return e ? e : Expr::lit(0ULL);
+  return e.getValueOr(Expr::lit(0ULL));
 }
 
 // With --rewrite-bitwise-ops in the integer encodings, a scalar and, or or
@@ -1027,16 +1027,17 @@ static const Expr *constantMaskOp(unsigned opcode, const Expr *x,
 // operation. Corral leaves a call it has not inlined unconstrained and inlines
 // it only when a counterexample passes through it, so an operation costs
 // nothing until it matters.
-const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
+llvm::Optional<const Stmt *>
+SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
   if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise)
-    return nullptr;
+    return llvm::None;
   auto opcode = BO->getOpcode();
   if (opcode != Instruction::And && opcode != Instruction::Or &&
       opcode != Instruction::Xor)
-    return nullptr;
+    return llvm::None;
   auto T = BO->getType();
   if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
-    return nullptr;
+    return llvm::None;
 
   const Expr *x = expr(BO->getOperand(0), true);
   const Expr *y = expr(BO->getOperand(1), true);
@@ -1106,13 +1107,13 @@ static Staged shiftModel(unsigned opcode, const Staged &x, const Staged &y,
 // goes through shiftModel. A constant amount folds to one case. A variable
 // amount calls a procedure whose body is the whole case split, so Corral
 // expands it only for a counterexample that passes through the call.
-const Stmt *SmackRep::shift(const llvm::BinaryOperator *BO) {
+llvm::Optional<const Stmt *> SmackRep::shift(const llvm::BinaryOperator *BO) {
   if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise ||
       !BO->isShift())
-    return nullptr;
+    return llvm::None;
   auto T = BO->getType();
   if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
-    return nullptr;
+    return llvm::None;
   unsigned w = T->getIntegerBitWidth();
   unsigned opcode = BO->getOpcode();
   StagedOps O(opName("$smod", {T}), opName("$idiv", {T}));

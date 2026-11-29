@@ -12,8 +12,9 @@
 namespace smack {
 
 // An integer of the Boogie program SMACK generates, known at one of two
-// stages: statically, while SMACK runs (a literal), or dynamically, only in
-// the generated program (a Boogie expression). The operations below compute
+// stages: statically, while SMACK runs, or dynamically, only in the
+// generated program. Every value has its Boogie term; a static one also has
+// its value, and its term is that literal. The operations below compute
 // static operands in C++ and build Boogie for dynamic ones. A model written
 // once over these values therefore gives its general Boogie definition when
 // its inputs are dynamic, and the partially evaluated term when some of them
@@ -25,11 +26,18 @@ public:
 
 private:
   llvm::Optional<llvm::APInt> val;
-  const Expr *dyn = nullptr;
+  const Expr *term;
+
+  static const Expr *literal(const llvm::APInt &v) {
+    if (v.isNegative())
+      return new BinExpr(BinExpr::Minus, Expr::lit(0ULL),
+                         new IntLit(llvm::toString(-v, 10, false)));
+    return new IntLit(llvm::toString(v, 10, false));
+  }
 
 public:
-  Staged(const Expr *e) : dyn(e) {}
-  explicit Staged(const llvm::APInt &v) : val(v) {}
+  Staged(const Expr *e) : term(e) {}
+  explicit Staged(const llvm::APInt &v) : val(v), term(literal(v)) {}
   static Staged num(int64_t n) { return Staged(llvm::APInt(BITS, n, true)); }
   static Staged pow2(unsigned k) {
     return Staged(llvm::APInt::getOneBitSet(BITS, k));
@@ -41,26 +49,19 @@ public:
 
   bool isStatic() const { return val.hasValue(); }
   const llvm::APInt &value() const { return *val; }
-  const Expr *expr() const {
-    if (!val)
-      return dyn;
-    if (val->isNegative())
-      return new BinExpr(BinExpr::Minus, Expr::lit(0ULL),
-                         new IntLit(llvm::toString(-*val, 10, false)));
-    return new IntLit(llvm::toString(*val, 10, false));
-  }
+  const Expr *expr() const { return term; }
 };
 
 class StagedBool {
   llvm::Optional<bool> val;
-  const Expr *dyn = nullptr;
+  const Expr *term;
 
 public:
-  StagedBool(bool b) : val(b) {}
-  StagedBool(const Expr *e) : dyn(e) {}
+  StagedBool(bool b) : val(b), term(Expr::lit(b)) {}
+  StagedBool(const Expr *e) : term(e) {}
   bool isStatic() const { return val.hasValue(); }
   bool value() const { return *val; }
-  const Expr *expr() const { return val ? Expr::lit(*val) : dyn; }
+  const Expr *expr() const { return term; }
 };
 
 // The integer operations of one Boogie type. Boogie's AST prints Div and Mod

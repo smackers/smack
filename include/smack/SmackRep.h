@@ -9,6 +9,7 @@
 // through other headers. This block must stay ahead of the LLVM includes.
 #include <cstdint>
 
+#include "llvm/ADT/Optional.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/GetElementPtrTypeIterator.h"
@@ -166,8 +167,9 @@ public:
   const Expr *cast(const llvm::ConstantExpr *CE);
 
   bool isBitwiseOp(llvm::Instruction *I);
-  const Stmt *bitwiseCall(const llvm::BinaryOperator *BO);
-  const Stmt *shift(const llvm::BinaryOperator *BO);
+  // A statement for the instruction when --rewrite-bitwise-ops models it
+  llvm::Optional<const Stmt *> bitwiseCall(const llvm::BinaryOperator *BO);
+  llvm::Optional<const Stmt *> shift(const llvm::BinaryOperator *BO);
   bool isFpArithOp(llvm::Instruction *I);
 
   const Expr *bop(const llvm::BinaryOperator *BO);
