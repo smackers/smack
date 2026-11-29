@@ -978,13 +978,55 @@ bool SmackRep::isBitwiseOp(llvm::Instruction *I) {
   return I->isShift() || I->isBitwiseLogicOp();
 }
 
+// x and, or or xor a constant m, as linear arithmetic over mods of x. The bits
+// of x in [lo, hi), left in place, are x mod 2^hi - x mod 2^lo; mod gives a
+// negative x its two's-complement bits. x & m adds this field for each run of
+// ones in m; x | m is m plus the fields where m has zeros; x ^ m is m plus the
+// fields where m has zeros, minus those where it has ones. Adjacent fields
+// share a boundary, so the sum is collected per boundary: x & 255 is
+// x mod 256, and x ^ (2^w - 1), LLVM's ~x, is (2^w - 1) - x mod 2^w.
+static const Expr *constantMaskOp(unsigned opcode, const Expr *x,
+                                  const APInt &m, const std::string &mod) {
+  unsigned w = m.getBitWidth();
+  std::map<unsigned, int> coef; // j -> coefficient of x mod 2^j
+  for (unsigned lo = 0, hi; lo < w; lo = hi) {
+    bool one = m[lo];
+    for (hi = lo + 1; hi < w && m[hi] == one;)
+      ++hi;
+    int s = opcode == Instruction::And  ? (one ? 1 : 0)
+            : opcode == Instruction::Or ? (one ? 0 : 1)
+                                        : (one ? -1 : 1);
+    coef[hi] += s;
+    if (lo > 0)
+      coef[lo] -= s;
+  }
+  const Expr *e = nullptr;
+  if (opcode != Instruction::And && !m.isZero())
+    e = new IntLit(llvm::toString(m, 10, false));
+  for (auto it = coef.rbegin(); it != coef.rend(); ++it) {
+    int c = it->second;
+    if (c == 0)
+      continue;
+    auto modulus = APInt::getOneBitSet(w + 1, it->first);
+    const Expr *t =
+        Expr::fn(mod, x, new IntLit(llvm::toString(modulus, 10, false)));
+    if (c == 2 || c == -2)
+      t = new BinExpr(BinExpr::Times, Expr::lit(2ULL), t);
+    if (!e)
+      e = c > 0 ? t : new BinExpr(BinExpr::Minus, Expr::lit(0ULL), t);
+    else
+      e = new BinExpr(c > 0 ? BinExpr::Plus : BinExpr::Minus, e, t);
+  }
+  return e ? e : Expr::lit(0ULL);
+}
+
 // With --rewrite-bitwise-ops in the integer encodings, a scalar and, or or
-// xor becomes a call to a procedure, emitted once per operation and width,
-// whose body applies the prelude's exact model of the operation. Corral leaves
-// a call it has not inlined unconstrained and inlines it only when a
-// counterexample passes through it, so an operation costs nothing until it
-// matters. An xor with all ones, which is how LLVM writes ~x, is
-// (2^w - 1) - (x mod 2^w) and needs no call.
+// xor with a constant operand is a few mods of the other operand
+// (constantMaskOp). Any other becomes a call to a procedure, emitted once per
+// operation and width, whose body applies the prelude's exact model of the
+// operation. Corral leaves a call it has not inlined unconstrained and inlines
+// it only when a counterexample passes through it, so an operation costs
+// nothing until it matters.
 const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
   if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise)
     return nullptr;
@@ -996,25 +1038,15 @@ const Stmt *SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
   if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
     return nullptr;
 
-  unsigned width = T->getIntegerBitWidth();
   const Expr *x = expr(BO->getOperand(0), true);
   const Expr *y = expr(BO->getOperand(1), true);
   std::string r = naming->get(*BO);
 
-  if (opcode == Instruction::Xor)
-    for (unsigned k = 0; k < 2; ++k) {
-      auto C = dyn_cast<ConstantInt>(BO->getOperand(k));
-      if (C && C->getValue().isAllOnes()) {
-        auto modulus = new IntLit(
-            llvm::toString(APInt::getOneBitSet(width + 1, width), 10, false));
-        auto ones =
-            new IntLit(llvm::toString(APInt::getAllOnes(width), 10, false));
-        return Stmt::assign(
-            Expr::id(r),
-            new BinExpr(BinExpr::Minus, ones,
-                        Expr::fn(opName("$smod", {T}), k ? x : y, modulus)));
-      }
-    }
+  for (unsigned k = 0; k < 2; ++k)
+    if (auto C = dyn_cast<ConstantInt>(BO->getOperand(k)))
+      return Stmt::assign(Expr::id(r),
+                          constantMaskOp(opcode, k ? x : y, C->getValue(),
+                                         opName("$smod", {T})));
 
   std::string ty = type(T);
   std::string name = Naming::INSTRUCTION_TABLE.at(opcode) + ".proc." + ty;

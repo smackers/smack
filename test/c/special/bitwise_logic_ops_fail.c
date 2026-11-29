@@ -16,6 +16,12 @@ int main(void) {
   cond = cond || ((c & 15) != c % 16);
   cond = cond || ((c | 240) < 240);
 
+  unsigned long y = __VERIFIER_nondet_unsigned_long();
+  assume(y == 0x1234);
+  cond = cond || ((y & 0xFF0) != 0x230);
+  cond = cond || ((y | 0x8000) != 0x9234);
+  cond = cond || ((y ^ 0x0F0F) != 0x1D3B);
+
   long n = __VERIFIER_nondet_long();
   assume(n == -2);
   cond = cond || ((n & 7) != 6);
