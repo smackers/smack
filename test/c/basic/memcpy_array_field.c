@@ -4,6 +4,8 @@
 #include <string.h>
 
 // @expect verified
+// @checkbpl grep "var \$M\.[0-9]*: \[ref\] \$a8\.i8;"
+// @checkbpl grep -F "datatype $a8.i8 {"
 
 // The memcpy destination is the array field itself, so its memory map has
 // type [8 x i8]. No instruction names that type: the datatype is only named
