@@ -78,8 +78,11 @@ INSTALL_PREFIX=
 CONFIGURE_INSTALL_PREFIX=
 CMAKE_INSTALL_PREFIX=
 
-# Partial list of dependencies; the rest are added depending on the platform
-DEPENDENCIES="git cmake python3-yaml python3-psutil python3-toml unzip wget ninja-build apt-transport-https dotnet-sdk-10.0 libboost-all-dev"
+# Partial list of dependencies; the rest are added depending on the platform.
+# Boost is used header-only, so libboost-dev is enough; libboost-all-dev also
+# pulls in every compiled Boost library and OpenMPI. zlib1g-dev, which came
+# with libboost-all-dev, is what LLVM's CMake package links against.
+DEPENDENCIES="git cmake python3-yaml python3-psutil python3-toml unzip wget ninja-build apt-transport-https dotnet-sdk-10.0 libboost-dev zlib1g-dev"
 DEV_DEPENDENCIES="python3-pip clang-format-${LLVM_SHORT_VERSION}"
 
 shopt -s extglob
@@ -257,6 +260,12 @@ done
 if [ ${INSTALL_DEPENDENCIES} -eq 1 ] ; then
   puts "Installing required packages"
 
+  # The .NET SDK is needed only to install and run Boogie. Skip the package
+  # where a 10.x SDK is already installed, as on CI runner images.
+  if dotnet --list-sdks 2> /dev/null | grep -q '^10\.' ; then
+    DEPENDENCIES=${DEPENDENCIES/ dotnet-sdk-10.0/}
+  fi
+
   case "$distro" in
   linux-opensuse*)
     sudo zypper --non-interactive install ${DEPENDENCIES}
@@ -299,7 +308,7 @@ if [ ${INSTALL_DEPENDENCIES} -eq 1 ] ; then
 
     # The .NET 10 SDK installs and runs Boogie. Ubuntu 24.04 and 26.04 package
     # it; on 22.04 it comes from Canonical's dotnet backports PPA.
-    if [[ "$RELEASE_VERSION" == 22* ]]; then
+    if [[ "$RELEASE_VERSION" == 22* ]] && [[ "$DEPENDENCIES" == *dotnet-sdk-10.0* ]]; then
       sudo add-apt-repository -y ppa:dotnet/backports
     fi
 
