@@ -688,9 +688,9 @@ const Expr *SmackRep::lit(const llvm::Value *v, bool isUnsigned,
     // Signed values -1 is special since it appears often because i--
     // gets translated into i + (-1), and so in that context it should
     // be a signed integer.
-    bool neg = width > 1 &&
-               (isUnsigned ? (isUnsignedInst ? false : API.getSExtValue() == -1)
-                           : ci->isNegative());
+    bool neg =
+        width > 1 && (isUnsigned ? (isUnsignedInst ? false : API.isAllOnes())
+                                 : ci->isNegative());
     SmallString<32> str;
     (neg ? API.abs() : API).toString(str, 10, false);
     const Expr *e = SmackOptions::BitPrecise
