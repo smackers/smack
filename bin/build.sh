@@ -303,6 +303,9 @@ if [ ${INSTALL_DEPENDENCIES} -eq 1 ] ; then
       sudo add-apt-repository -y ppa:dotnet/backports
     fi
 
+    # Refresh the package index: a stale one (as on CI runner images) names
+    # package versions the mirrors no longer carry.
+    sudo apt-get update
     sudo apt-get install -y ${DEPENDENCIES}
     ;;
 
