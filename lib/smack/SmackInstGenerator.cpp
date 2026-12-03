@@ -676,14 +676,33 @@ void SmackInstGenerator::visitUnreachableInst(llvm::UnreachableInst &ii) {
 
 void SmackInstGenerator::visitBinaryOperator(llvm::BinaryOperator &I) {
   processInstruction(I);
+  if (auto S = rep->bitwiseCall(&I)) {
+    emit(*S);
+    return;
+  }
+  if (auto S = rep->shift(&I)) {
+    emit(*S);
+    return;
+  }
   if (rep->isBitwiseOp(&I)) {
     auto T = I.getType();
     if (auto VT = dyn_cast<FixedVectorType>(T))
       T = VT->getElementType();
-    if (T->isIntegerTy() && T->getIntegerBitWidth() > 1)
-      SmackWarnings::warnOverApproximate(
-          std::string("bitwise operation ") + I.getOpcodeName(),
-          {&SmackOptions::BitPrecise}, currBlock, &I);
+    if (T->isIntegerTy() && T->getIntegerBitWidth() > 1) {
+      // --rewrite-bitwise-ops models and/or/xor, also element-wise on
+      // vectors, and scalar shifts.
+      bool rewritable =
+          I.isBitwiseLogicOp() || !isa<FixedVectorType>(I.getType());
+      if (rewritable)
+        SmackWarnings::warnOverApproximate(
+            std::string("bitwise operation ") + I.getOpcodeName(),
+            {&SmackOptions::BitPrecise, &SmackOptions::RewriteBitwiseOps},
+            currBlock, &I, SmackWarnings::FlagRelation::Or);
+      else
+        SmackWarnings::warnOverApproximate(
+            std::string("bitwise operation ") + I.getOpcodeName(),
+            {&SmackOptions::BitPrecise}, currBlock, &I);
+    }
   }
   if (rep->isFpArithOp(&I))
     SmackWarnings::warnOverApproximate(
@@ -1425,16 +1444,30 @@ void SmackInstGenerator::visitIntrinsicInst(llvm::IntrinsicInst &ii) {
         auto width = arg->getType()->getIntegerBitWidth();
         auto var = rep->expr(arg);
         auto type = rep->type(arg->getType());
-        const Expr *body = Expr::lit(0, width);
-        for (unsigned i = 0; i < width; ++i) {
-          body = Expr::fn(indexedName("$add", {type}),
-                          Expr::fn(indexedName("$zext", {"bv1", type}),
-                                   Expr::bvExtract(var, i + 1, i)),
-                          body);
+        const Expr *body =
+            SmackOptions::BitPrecise ? Expr::lit(0, width) : Expr::lit(0ull);
+
+        if (SmackOptions::BitPrecise) { // Bitvector mode
+          for (unsigned i = 0; i < width; ++i) {
+            body = Expr::fn(indexedName("$add", {type}),
+                            Expr::fn(indexedName("$zext", {"bv1", type}),
+                                     Expr::bvExtract(var, i + 1, i)),
+                            body);
+          }
+        } else { // Otherwise, try with the integer encoding
+          for (unsigned i = 0; i < width; ++i) {
+            auto quotient =
+                Expr::fn(indexedName("$udiv", {type}), var,
+                         Expr::lit((unsigned long long)(1ull << i)));
+            auto remainder = Expr::fn(indexedName("$urem", {type}), quotient,
+                                      Expr::lit(2ull));
+            body = Expr::fn(indexedName("$add", {type}), remainder, body);
+          }
         }
         emit(Stmt::assign(rep->expr(ci), body));
       },
-      {&SmackOptions::BitPrecise});
+      {&SmackOptions::BitPrecise, &SmackOptions::RewriteBitwiseOps},
+      SmackWarnings::FlagRelation::Or);
 
   static const auto assignBvExpr =
       [this](std::function<const Expr *(Value *)> exprGenFunc) {

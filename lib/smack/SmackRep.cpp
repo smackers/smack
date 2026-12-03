@@ -6,13 +6,16 @@
 #include "smack/CodifyStaticInits.h"
 #include "smack/SmackOptions.h"
 #include "smack/VectorOperations.h"
+#include "llvm/ADT/StringExtras.h"
 
 #include "smack/BoogieAst.h"
 #include "smack/Debug.h"
 #include "smack/Naming.h"
 #include "smack/Regions.h"
 #include "smack/SmackWarnings.h"
+#include "smack/Staged.h"
 
+#include <functional>
 #include <list>
 #include <queue>
 #include <set>
@@ -973,6 +976,166 @@ const Expr *SmackRep::cast(unsigned opcode, const llvm::Value *v,
 
 bool SmackRep::isBitwiseOp(llvm::Instruction *I) {
   return I->isShift() || I->isBitwiseLogicOp();
+}
+
+// x and, or or xor a constant m, as linear arithmetic over mods of x. The bits
+// of x in [lo, hi), left in place, are x mod 2^hi - x mod 2^lo; mod gives a
+// negative x its two's-complement bits. x & m adds this field for each run of
+// ones in m; x | m is m plus the fields where m has zeros; x ^ m is m plus the
+// fields where m has zeros, minus those where it has ones. Adjacent fields
+// share a boundary, so the sum is collected per boundary: x & 255 is
+// x mod 256, and x ^ (2^w - 1), LLVM's ~x, is (2^w - 1) - x mod 2^w.
+static const Expr *constantMaskOp(unsigned opcode, const Expr *x,
+                                  const APInt &m, const std::string &mod) {
+  unsigned w = m.getBitWidth();
+  std::map<unsigned, int> coef; // j -> coefficient of x mod 2^j
+  for (unsigned lo = 0, hi; lo < w; lo = hi) {
+    bool one = m[lo];
+    for (hi = lo + 1; hi < w && m[hi] == one;)
+      ++hi;
+    int s = opcode == Instruction::And  ? (one ? 1 : 0)
+            : opcode == Instruction::Or ? (one ? 0 : 1)
+                                        : (one ? -1 : 1);
+    coef[hi] += s;
+    if (lo > 0)
+      coef[lo] -= s;
+  }
+  llvm::Optional<const Expr *> e;
+  if (opcode != Instruction::And && !m.isZero())
+    e = new IntLit(llvm::toString(m, 10, false));
+  for (auto it = coef.rbegin(); it != coef.rend(); ++it) {
+    int c = it->second;
+    if (c == 0)
+      continue;
+    auto modulus = APInt::getOneBitSet(w + 1, it->first);
+    const Expr *t =
+        Expr::fn(mod, x, new IntLit(llvm::toString(modulus, 10, false)));
+    if (c == 2 || c == -2)
+      t = new BinExpr(BinExpr::Times, Expr::lit(2ULL), t);
+    if (!e)
+      e = c > 0 ? t : new BinExpr(BinExpr::Minus, Expr::lit(0ULL), t);
+    else
+      e = new BinExpr(c > 0 ? BinExpr::Plus : BinExpr::Minus, *e, t);
+  }
+  return e.getValueOr(Expr::lit(0ULL));
+}
+
+// With --rewrite-bitwise-ops in the integer encodings, a scalar and, or or
+// xor with a constant operand is a few mods of the other operand
+// (constantMaskOp). Any other becomes a call to a procedure, emitted once per
+// operation and width, whose body applies the prelude's exact model of the
+// operation. Corral leaves a call it has not inlined unconstrained and inlines
+// it only when a counterexample passes through it, so an operation costs
+// nothing until it matters.
+llvm::Optional<const Stmt *>
+SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
+  if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise)
+    return llvm::None;
+  auto opcode = BO->getOpcode();
+  if (opcode != Instruction::And && opcode != Instruction::Or &&
+      opcode != Instruction::Xor)
+    return llvm::None;
+  auto T = BO->getType();
+  if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
+    return llvm::None;
+
+  const Expr *x = expr(BO->getOperand(0), true);
+  const Expr *y = expr(BO->getOperand(1), true);
+  std::string r = naming->get(*BO);
+
+  for (unsigned k = 0; k < 2; ++k)
+    if (auto C = dyn_cast<ConstantInt>(BO->getOperand(k)))
+      return Stmt::assign(Expr::id(r),
+                          constantMaskOp(opcode, k ? x : y, C->getValue(),
+                                         opName("$smod", {T})));
+
+  std::string ty = type(T);
+  std::string name = Naming::INSTRUCTION_TABLE.at(opcode) + ".proc." + ty;
+  if (!auxDecls.count(name)) {
+    std::stringstream s;
+    s << "procedure " << name << "($x: " << ty << ", $y: " << ty
+      << ") returns ($r: " << ty
+      << ")\n{\n  $r := " << opName(Naming::INSTRUCTION_TABLE.at(opcode), {T})
+      << "($x, $y);\n}";
+    addAuxiliaryDeclaration(Decl::code(name, s.str()));
+  }
+  return Stmt::call(name, {x, y}, {r});
+}
+
+// The integer model of x << y, x >> y and x >>a y on w bits, written once
+// over staged values. An amount k in [0, w) is exact linear arithmetic: shl
+// is x * 2^k mod 2^w, lshr is (x mod 2^w) div 2^k, and ashr divides the
+// signed reading of x by 2^k, since div rounds down for a positive divisor
+// just as ashr does. Any other amount gives what SMT-LIB's bit-vector shifts
+// give, as in the bit-vector encoding: 0, or the sign bit repeated for ashr.
+// The amount is read mod 2^w, as x is: in the unwrapped encoding it can lie
+// outside [0, 2^w) and still stand for its low w bits. A static amount
+// selects its case while SMACK runs; a dynamic one becomes a case split in
+// the generated Boogie.
+static Staged shiftModel(unsigned opcode, const Staged &x, const Staged &y,
+                         unsigned w, const StagedOps &O) {
+  const Staged P = Staged::pow2(w), half = Staged::pow2(w - 1);
+  const Staged amount = O.mod(y, P);
+  auto atK = [&](unsigned k) -> Staged {
+    if (opcode == Instruction::Shl)
+      return O.mod(O.mul(x, Staged::pow2(k)), P);
+    Staged ux = O.mod(x, P);
+    if (opcode == Instruction::LShr)
+      return O.div(ux, Staged::pow2(k));
+    Staged sx = O.ite(
+        O.gte(ux, half), [&] { return O.sub(ux, P); }, [&] { return ux; });
+    return O.div(sx, Staged::pow2(k));
+  };
+  auto outOfRange = [&]() -> Staged {
+    if (opcode != Instruction::AShr)
+      return Staged::num(0);
+    return O.ite(
+        O.gte(O.mod(x, P), half), [] { return Staged::num(-1); },
+        [] { return Staged::num(0); });
+  };
+  std::function<Staged(unsigned)> from = [&](unsigned k) -> Staged {
+    if (k == w)
+      return outOfRange();
+    return O.ite(
+        O.eq(amount, Staged::num(k)), [&] { return atK(k); },
+        [&] { return from(k + 1); });
+  };
+  return from(0);
+}
+
+// With --rewrite-bitwise-ops in the integer encodings, every scalar shift
+// goes through shiftModel. A constant amount folds to one case. A variable
+// amount calls a procedure whose body is the whole case split, so Corral
+// expands it only for a counterexample that passes through the call.
+llvm::Optional<const Stmt *> SmackRep::shift(const llvm::BinaryOperator *BO) {
+  if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise ||
+      !BO->isShift())
+    return llvm::None;
+  auto T = BO->getType();
+  if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
+    return llvm::None;
+  unsigned w = T->getIntegerBitWidth();
+  unsigned opcode = BO->getOpcode();
+  StagedOps O(opName("$smod", {T}), opName("$idiv", {T}));
+  const Expr *x = expr(BO->getOperand(0), true);
+  std::string r = naming->get(*BO);
+
+  if (auto C = dyn_cast<ConstantInt>(BO->getOperand(1)))
+    return Stmt::assign(
+        Expr::id(r),
+        shiftModel(opcode, x, Staged::unsignedOf(C->getValue()), w, O).expr());
+
+  std::string ty = type(T);
+  std::string name = Naming::INSTRUCTION_TABLE.at(opcode) + ".proc." + ty;
+  if (!auxDecls.count(name)) {
+    std::stringstream s;
+    s << "procedure " << name << "($x: " << ty << ", $y: " << ty
+      << ") returns ($r: " << ty << ")\n{\n  $r := "
+      << shiftModel(opcode, Expr::id("$x"), Expr::id("$y"), w, O).expr()
+      << ";\n}";
+    addAuxiliaryDeclaration(Decl::code(name, s.str()));
+  }
+  return Stmt::call(name, {x, expr(BO->getOperand(1), true)}, {r});
 }
 
 bool SmackRep::isFpArithOp(llvm::Instruction *I) {

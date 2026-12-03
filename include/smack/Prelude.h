@@ -7,6 +7,7 @@
 
 #include "smack/BoogieAst.h"
 #include "smack/SmackRep.h"
+#include "llvm/ADT/Optional.h"
 
 #include <string>
 
@@ -15,7 +16,7 @@ typedef std::list<FuncDecl *> FuncsT;
 
 // function declaration type
 struct Op {
-  enum OpType { Builtin, Inlined, Uninterpreted };
+  enum OpType { Builtin, Inlined, PartialInlined, Uninterpreted };
 
 private:
   const OpType type;
@@ -83,6 +84,17 @@ template <typename EXPRT> struct InlinedOp : public Op {
   exprT func;
   InlinedOp(EXPRT func) : Op(Inlined), func((exprT)func) {}
   static bool classof(const Op *op) { return op->getOpType() == Inlined; }
+};
+
+// inlined functions whose generator may have no body for a bit-width; the
+// function is uninterpreted at a width without one
+struct PartialInlinedOp : public Op {
+  typedef llvm::Optional<const Expr *> (*exprT)(unsigned);
+  exprT func;
+  PartialInlinedOp(exprT func) : Op(PartialInlined), func(func) {}
+  static bool classof(const Op *op) {
+    return op->getOpType() == PartialInlined;
+  }
 };
 
 // uninterpreted functions
