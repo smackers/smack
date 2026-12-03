@@ -446,8 +446,13 @@ void
 Devirtualize::processCallSite (CallBase *CS) {
   //
   // First, determine if this is a direct call.  If so, then just ignore it.
+  // A call is direct only if its callee strips to a function.
+  // isIndirectCall() is not enough: it is false for every constant callee,
+  // and inlining can put a null or undef function pointer argument in the
+  // callee position.
   //
-  if (!CS->isIndirectCall())
+  if (CS->isInlineAsm() ||
+      isa<Function>(CS->getCalledOperand()->stripPointerCastsAndAliases()))
     return;
 
   //
