@@ -66,16 +66,23 @@ Region::Region(const Value *V) {
 Region::Region(const Value *V, unsigned length) { init(V, length); }
 
 bool Region::isDisjoint(unsigned offset, unsigned length) {
-  return this->offset + this->length <= offset ||
-         offset + length <= this->offset;
+  // A length can be as large as UINT_MAX, which stands for an unknown length
+  // (e.g., a memset with a non-constant size). The end offsets are therefore
+  // computed in 64 bits: a 32-bit sum wraps around and makes such an access
+  // look disjoint from everything located after its start.
+  uint64_t end = (uint64_t)this->offset + this->length;
+  uint64_t otherEnd = (uint64_t)offset + length;
+  return end <= offset || otherEnd <= this->offset;
 }
 
 void Region::merge(Region &R) {
   bool collapse = type != R.type;
-  unsigned long low = std::min(offset, R.offset);
-  unsigned long high = std::max(offset + length, R.offset + R.length);
+  uint64_t low = std::min(offset, R.offset);
+  uint64_t high =
+      std::max((uint64_t)offset + length, (uint64_t)R.offset + R.length);
   offset = low;
-  length = high - low;
+  // An unknown length stays unknown.
+  length = std::min<uint64_t>(high - low, std::numeric_limits<unsigned>::max());
   singleton = singleton && R.singleton;
   allocated = allocated || R.allocated;
   bytewise = SmackOptions::BitPrecise && (bytewise || R.bytewise || collapse);
@@ -98,7 +105,7 @@ void Region::print(raw_ostream &O) {
     O << *type;
   else
     O << "*";
-  O << ">[" << offset << "," << (offset + length) << "]{";
+  O << ">[" << offset << "," << ((uint64_t)offset + length) << "]{";
   if (singleton)
     O << "S";
   if (bytewise)
