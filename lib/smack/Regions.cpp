@@ -55,6 +55,16 @@ void Region::init(const Value *V, unsigned length) {
   incomplete = !representative || representative->isIncomplete();
   complicated = !representative || isComplicated(representative);
   collapsed = !representative || representative->isOffsetCollapsed();
+
+  // sea-dsa folds all elements of an array onto one: offsets into an array
+  // node are taken modulo the node's size. An access that runs past the end of
+  // that element thus continues at the start of the node, so it is made to
+  // span the whole element.
+  if (representative && representative->isArray() && !collapsed &&
+      (uint64_t)this->offset + this->length > representative->size()) {
+    this->offset = 0;
+    this->length = std::max(this->length, representative->size());
+  }
 }
 
 Region::Region(const Value *V) {
