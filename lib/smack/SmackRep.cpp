@@ -355,7 +355,7 @@ const Stmt *SmackRep::alloca(llvm::AllocaInst &i) {
 const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
   unsigned length;
   if (auto CI = dyn_cast<ConstantInt>(mci.getLength()))
-    length = CI->getZExtValue();
+    length = CI->getLimitedValue(std::numeric_limits<unsigned>::max());
   else
     length = std::numeric_limits<unsigned>::max();
 
@@ -380,7 +380,7 @@ const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
 const Stmt *SmackRep::memset(const llvm::MemSetInst &msi) {
   unsigned length;
   if (auto CI = dyn_cast<ConstantInt>(msi.getLength()))
-    length = CI->getZExtValue();
+    length = CI->getLimitedValue(std::numeric_limits<unsigned>::max());
   else
     length = std::numeric_limits<unsigned>::max();
 
