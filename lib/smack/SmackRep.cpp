@@ -401,6 +401,65 @@ const Stmt *SmackRep::memset(const llvm::MemSetInst &msi) {
       {memReg(r)});
 }
 
+// --zero-init-lambdas. Whether `si`, a store of __SMACK_static_init, writes
+// an element of a global to a region that zeroFill can initialize: a map of
+// integers or of pointers, with integer pointers (as for the memory intrinsic
+// summaries; see readOverCopy). If so, describes the store in `S`. The zero
+// that a fill of the region writes is any integer zero or null pointer, except
+// that maps of bit-vectors take only a zero of their own kind (a null pointer
+// stored to a byte map goes through $p2i). A store wider than a byte to an
+// untyped map of unbounded integers is partial: it writes one address and
+// leaves the rest of its bytes as they were.
+bool SmackRep::initStore(const llvm::StoreInst &si, InitStore &S) {
+  if (SmackOptions::BitPrecisePointers)
+    return false;
+  const Value *P = si.getPointerOperand();
+  const Value *V = si.getValueOperand();
+  APInt offset(targetData->getIndexTypeSizeInBits(P->getType()), 0);
+  S.global = dyn_cast<GlobalVariable>(
+      P->stripAndAccumulateConstantOffsets(*targetData, offset, true));
+  if (!S.global || offset.isNegative())
+    return false;
+  S.region = regions->idx(P);
+  const Type *T = regions->get(S.region).getType();
+  if (regions->get(S.region).isSingleton() ||
+      (T && !T->isIntegerTy() && !T->isPointerTy()))
+    return false;
+  unsigned long long size =
+      targetData->getTypeStoreSize(V->getType()).getFixedSize();
+  S.begin = offset.getZExtValue();
+  S.end = S.begin + size;
+  bool null = isa<ConstantPointerNull>(V);
+  const ConstantInt *CI = dyn_cast<ConstantInt>(V);
+  bool zeroInt = CI && CI->isZero();
+  if (SmackOptions::BitPrecise)
+    S.zero = T && T->isPointerTy() ? null : zeroInt;
+  else
+    S.zero = null || zeroInt;
+  S.partial = !SmackOptions::BitPrecise && !T && size > 1;
+  return true;
+}
+
+// `M := (lambda $x: ref :: if p <= $x && $x < p + n then 0 else M[$x])` for
+// region R, with p the address G + offset and n the length: the map M with
+// its own zero at every address from p up to p + n.
+const Stmt *SmackRep::zeroFill(const llvm::GlobalVariable *G, unsigned R,
+                               unsigned long long offset,
+                               unsigned long long length) {
+  const Type *T = regions->get(R).getType();
+  const Expr *zero = T && T->isPointerTy()
+                         ? Expr::id(Naming::NULL_VAL)
+                         : integerLit(0ULL, T ? T->getIntegerBitWidth() : 8);
+  const Expr *M = Expr::id(memPath(R));
+  const Expr *x = Expr::id("$x");
+  const Expr *p = pa(expr(G), offset);
+  const Expr *inside = Expr::and_(Expr::fn("$sle.ref.bool", p, x),
+                                  Expr::fn("$slt.ref.bool", x, pa(p, length)));
+  return Stmt::assign(
+      M, Expr::lambda({{"$x", Naming::PTR_TYPE}},
+                      Expr::ifThenElse(inside, zero, Expr::sel(M, x))));
+}
+
 const Stmt *SmackRep::valueAnnotation(const CallInst &CI) {
   std::string name;
   std::list<const Expr *> args({expr(CI.getArgOperand(0))});

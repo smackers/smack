@@ -73,6 +73,17 @@ private:
   const Stmt *recordProcedureCall(const llvm::Value *V,
                                   std::list<const Attr *> attrs);
 
+  // --zero-init-lambdas, in __SMACK_static_init: the fills (offset and
+  // length) still to emit per global and memory region, and the zero stores
+  // that they replace.
+  typedef std::pair<const llvm::GlobalVariable *, unsigned> InitTarget;
+  typedef std::pair<unsigned long long, unsigned long long> ZeroFill;
+  std::map<InitTarget, std::vector<ZeroFill>> zeroFills;
+  std::set<const llvm::StoreInst *> zeroFilled;
+  bool zeroFillsPlanned = false;
+  void planZeroFills(const llvm::Function &F);
+  bool zeroInitialized(llvm::StoreInst &si);
+
 public:
   void emit(const Stmt *s);
 
