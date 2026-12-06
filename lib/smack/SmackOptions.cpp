@@ -109,6 +109,12 @@ const llvm::cl::opt<bool> SmackOptions::MemoryIntrinsicSummaries(
                    "bit-precise pointers: the three quantifiers with an "
                    "explicit trigger)"));
 
+const llvm::cl::opt<bool> SmackOptions::ZeroInitLambdas(
+    "zero-init-lambdas",
+    llvm::cl::desc("In static initialization, write a run of 16 or more zero "
+                   "elements that a global has in one memory region with "
+                   "one lambda assignment instead of one store per element"));
+
 const llvm::cl::opt<unsigned> SmackOptions::UnrollBound(
     "unroll-bound",
     llvm::cl::desc("The loop unrolling bound the back-end verifier will be "

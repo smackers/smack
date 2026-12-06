@@ -20,6 +20,10 @@ const Expr *Expr::forall(std::list<Binding> vars, const Expr *e) {
   return new QuantExpr(QuantExpr::Forall, vars, e);
 }
 
+const Expr *Expr::lambda(std::list<Binding> vars, const Expr *e) {
+  return new QuantExpr(QuantExpr::Lambda, vars, e);
+}
+
 const Expr *Expr::and_(const Expr *l, const Expr *r) {
   return new BinExpr(BinExpr::And, l, r);
 }
@@ -478,6 +482,9 @@ void QuantExpr::print(std::ostream &os) const {
     break;
   case Exists:
     os << "exists ";
+    break;
+  case Lambda:
+    os << "lambda ";
     break;
   }
   print_seq<Binding>(os, vars, ", ");

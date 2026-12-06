@@ -20,6 +20,7 @@ public:
   virtual void print(std::ostream &os) const = 0;
   static const Expr *exists(std::list<Binding>, const Expr *e);
   static const Expr *forall(std::list<Binding>, const Expr *e);
+  static const Expr *lambda(std::list<Binding>, const Expr *e);
   static const Expr *and_(const Expr *l, const Expr *r);
   static const Expr *or_(const Expr *l, const Expr *r);
   static const Expr *eq(const Expr *l, const Expr *r);
@@ -198,7 +199,7 @@ public:
 
 class QuantExpr : public Expr {
 public:
-  enum Quantifier { Exists, Forall };
+  enum Quantifier { Exists, Forall, Lambda };
 
 private:
   Quantifier quant;

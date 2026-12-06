@@ -15,6 +15,7 @@
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/GetElementPtrTypeIterator.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/InstVisitor.h"
 #include "llvm/Support/GraphWriter.h"
 #include <algorithm>
@@ -834,8 +835,77 @@ void SmackInstGenerator::visitLoadInst(llvm::LoadInst &li) {
   }
 }
 
+// Under --zero-init-lambdas a run of zero elements that a global's
+// initializer stores to one memory region is written by a single lambda
+// assignment (SmackRep::zeroFill) instead of one store each, when the run has
+// at least MinZeroRun of them. A shorter run keeps its stores: the verifier
+// turns each lambda into a quantified axiom, which a few stores are not worth.
+// A run extends from its first zero element to its last and ends at a partial
+// store of another value, whose remaining bytes a fill must not set; the
+// initializer stores a global's elements in address order (CodifyStaticInits).
+// What else a fill covers is padding, elements kept in other regions, which
+// are not read through this one, and elements whose stores stay in place and
+// follow the fill.
+static const unsigned MinZeroRun = 16;
+
+void SmackInstGenerator::planZeroFills(const llvm::Function &F) {
+  struct Run {
+    unsigned long long begin, end;
+    std::vector<const llvm::StoreInst *> zeros;
+  };
+  std::map<InitTarget, Run> runs;
+  auto close = [this](const InitTarget &target, Run &run) {
+    if (run.zeros.size() >= MinZeroRun) {
+      zeroFills[target].push_back({run.begin, run.end - run.begin});
+      zeroFilled.insert(run.zeros.begin(), run.zeros.end());
+    }
+    run.zeros.clear();
+  };
+  for (const llvm::Instruction &I : llvm::instructions(F)) {
+    auto *si = llvm::dyn_cast<llvm::StoreInst>(&I);
+    SmackRep::InitStore S;
+    if (!si || !rep->initStore(*si, S))
+      continue;
+    const InitTarget target(S.global, S.region);
+    Run &run = runs[target];
+    if (S.zero) {
+      run.begin = run.zeros.empty() ? S.begin : std::min(run.begin, S.begin);
+      run.end = run.zeros.empty() ? S.end : std::max(run.end, S.end);
+      run.zeros.push_back(si);
+    } else if (S.partial) {
+      close(target, run);
+    }
+  }
+  for (auto &run : runs)
+    close(run.first, run.second);
+}
+
+// Emits the fills of a global's region before the first store the initializer
+// makes to it. Returns whether `si` is a zero store that a fill replaces.
+bool SmackInstGenerator::zeroInitialized(llvm::StoreInst &si) {
+  const llvm::Function *F = si.getFunction();
+  if (!SmackOptions::ZeroInitLambdas ||
+      F->getName() != Naming::STATIC_INIT_PROC)
+    return false;
+  if (!zeroFillsPlanned) {
+    planZeroFills(*F);
+    zeroFillsPlanned = true;
+  }
+  SmackRep::InitStore S;
+  if (rep->initStore(si, S)) {
+    auto fills = zeroFills.find({S.global, S.region});
+    if (fills != zeroFills.end()) {
+      for (const ZeroFill &fill : fills->second)
+        emit(rep->zeroFill(S.global, S.region, fill.first, fill.second));
+      zeroFills.erase(fills);
+    }
+  }
+  return zeroFilled.count(&si);
+}
+
 void SmackInstGenerator::visitStoreInst(llvm::StoreInst &si) {
   processInstruction(si);
+  const bool filled = zeroInitialized(si);
   const llvm::Value *P = si.getPointerOperand();
   const llvm::Value *V = si.getValueOperand()->stripPointerCastsAndAliases();
   assert(!V->getType()->isAggregateType() && "Unexpected store value.");
@@ -845,7 +915,7 @@ void SmackInstGenerator::visitStoreInst(llvm::StoreInst &si) {
     auto M = Expr::id(rep->memPath(P));
     auto E = Expr::fn(D->getName(), {M, rep->expr(P), rep->expr(V)});
     emit(Stmt::assign(M, E));
-  } else {
+  } else if (!filled) {
     emit(rep->store(P, V));
     if (const Stmt *inverseAssume = rep->inverseFPCastAssume(&si)) {
       emit(inverseAssume);
