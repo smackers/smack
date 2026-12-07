@@ -7,6 +7,7 @@
 #include "smack/SmackFunctionInliner.h"
 #include "smack/Debug.h"
 #include "smack/Naming.h"
+#include "smack/RemoveDeadDefs.h"
 #include "smack/SmackOptions.h"
 #include "llvm/ADT/SCCIterator.h"
 #include "llvm/Analysis/CallGraph.h"
@@ -271,10 +272,14 @@ bool SmackFunctionInliner::runOnModule(Module &M) {
         }
       }
     }
-
-    // A function left without callers is not removed here: RemoveDeadDefs
-    // does that later in the pipeline, with the rules the rest of SMACK uses.
   } while (inlinedAny);
+
+  // The functions left without callers are removed now, with the rules the
+  // rest of SMACK uses. sea-dsa keeps the names of allocator wrappers from one
+  // of its runs to the next, so a function must not be deleted between two of
+  // them, which is where the next RemoveDeadDefs of the pipeline comes.
+  if (changed)
+    RemoveDeadDefs().runOnModule(M);
 
   return changed;
 }
