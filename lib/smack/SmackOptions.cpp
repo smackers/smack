@@ -111,8 +111,8 @@ const llvm::cl::opt<bool> SmackOptions::MemoryIntrinsicSummaries(
 
 const llvm::cl::opt<bool> SmackOptions::ZeroInitLambdas(
     "zero-init-lambdas",
-    llvm::cl::desc("In static initialization, write a run of 16 or more zero "
-                   "elements that a global has in one memory region with "
+    llvm::cl::desc("In static initialization, write the runs of 16 or more "
+                   "zero elements that globals have in one memory region with "
                    "one lambda assignment instead of one store per element"));
 
 const llvm::cl::opt<unsigned> SmackOptions::UnrollBound(

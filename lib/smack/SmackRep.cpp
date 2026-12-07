@@ -440,24 +440,39 @@ bool SmackRep::initStore(const llvm::StoreInst &si, InitStore &S) {
   return true;
 }
 
-// `M := (lambda $x: ref :: if p <= $x && $x < p + n then 0 else M[$x])` for
-// region R, with p the address G + offset and n the length: the map M with
-// its own zero at every address from p up to p + n.
-const Stmt *SmackRep::zeroFill(const llvm::GlobalVariable *G, unsigned R,
-                               unsigned long long offset,
-                               unsigned long long length) {
+// `M := (lambda $x: ref :: if (p1 <= $x && $x < p1 + n1) || (p2 <= $x && ...)
+// then 0 else M[$x])` for region R: the map M with its own zero at every
+// address of every run, where a run starts at the address p of a global plus
+// an offset and has n bytes. All the runs of a region are in one lambda. The
+// verifier answers a read through only so many assignments of this kind, and
+// with one for each run a region of more than about twenty runs lost what the
+// initializer had stored before them.
+const Stmt *SmackRep::zeroFill(unsigned R, const std::vector<ZeroRun> &runs) {
   const Type *T = regions->get(R).getType();
   const Expr *zero = T && T->isPointerTy()
                          ? Expr::id(Naming::NULL_VAL)
                          : integerLit(0ULL, T ? T->getIntegerBitWidth() : 8);
   const Expr *M = Expr::id(memPath(R));
   const Expr *x = Expr::id("$x");
-  const Expr *p = pa(expr(G), offset);
-  const Expr *inside = Expr::and_(Expr::fn("$sle.ref.bool", p, x),
-                                  Expr::fn("$slt.ref.bool", x, pa(p, length)));
+  std::vector<const Expr *> inside;
+  for (const ZeroRun &run : runs) {
+    const Expr *p = pa(expr(run.global), run.offset);
+    inside.push_back(
+        Expr::and_(Expr::fn("$sle.ref.bool", p, x),
+                   Expr::fn("$slt.ref.bool", x, pa(p, run.length))));
+  }
+  // Joined in pairs, so that many runs do not nest deeply.
+  while (inside.size() > 1) {
+    std::vector<const Expr *> pairs;
+    for (size_t i = 0; i < inside.size(); i += 2)
+      pairs.push_back(i + 1 < inside.size()
+                          ? Expr::or_(inside[i], inside[i + 1])
+                          : inside[i]);
+    inside.swap(pairs);
+  }
   return Stmt::assign(
       M, Expr::lambda({{"$x", Naming::PTR_TYPE}},
-                      Expr::ifThenElse(inside, zero, Expr::sel(M, x))));
+                      Expr::ifThenElse(inside[0], zero, Expr::sel(M, x))));
 }
 
 const Stmt *SmackRep::valueAnnotation(const CallInst &CI) {
