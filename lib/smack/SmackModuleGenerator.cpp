@@ -39,6 +39,7 @@ void SmackModuleGenerator::generateProgram(llvm::Module &M) {
 
   Naming naming;
   SmackRep rep(&M.getDataLayout(), &naming, program, &getAnalysis<Regions>());
+  rep.findSearched(M);
   std::list<Decl *> &decls = program->getDeclarations();
   DSAWrapper *DSA =
       SmackOptions::MemorySafety ? &getAnalysis<DSAWrapper>() : nullptr;

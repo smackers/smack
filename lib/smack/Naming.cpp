@@ -39,6 +39,9 @@ const std::string Naming::RETURN_VALUE_PROC = "__SMACK_return_value";
 const std::string Naming::INITIALIZE_PROC = "$initialize";
 const std::string Naming::STATIC_INIT_PROC = "__SMACK_static_init";
 const std::string Naming::LOOP_EXIT = "__SMACK_loop_exit";
+const std::string Naming::SCAN_INDEX = "__SMACK_scan_index";
+const std::string Naming::SCAN_NONE = "__SMACK_scan_none";
+const std::string Naming::SCAN_AT = "$scan.at";
 
 const std::string Naming::MEMORY = "$M";
 const std::string Naming::ALLOC = "$alloc";

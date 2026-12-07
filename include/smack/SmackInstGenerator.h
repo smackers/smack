@@ -82,8 +82,15 @@ private:
   void planZeroFills(const llvm::Function &F);
   bool zeroInitialized(llvm::StoreInst &si);
 
+  // --summarize-loops: the instructions of a search loop's assumption, up to
+  // this one, become one quantified assume and are not visited.
+  const llvm::Instruction *skipTo = nullptr;
+  void scanNone(llvm::CallInst &index);
+
 public:
   void emit(const Stmt *s);
+  using llvm::InstVisitor<SmackInstGenerator>::visit;
+  void visit(llvm::Instruction &I);
 
 public:
   SmackInstGenerator(llvm::LoopInfo &LI, SmackRep *R, ProcDecl *P, Naming *N)

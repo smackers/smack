@@ -19,6 +19,7 @@
 #include "llvm/Support/Regex.h"
 #include <list>
 #include <map>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -51,6 +52,9 @@ class SmackRep {
   friend struct MemDeclGen;
 
 protected:
+  // --summarize-loops: while a value is bound, `expr` gives this expression
+  // instead of the value's variable.
+  std::map<const llvm::Value *, const Expr *> bound;
   const llvm::DataLayout *targetData;
   Naming *naming;
   Program *program;
@@ -65,6 +69,9 @@ protected:
 
   std::vector<std::string> initFuncs;
   std::map<std::string, Decl *> auxDecls;
+  // --summarize-loops: the memory regions that a summarized search loop
+  // walks, and the regions that are copied into them.
+  std::set<unsigned> searched;
 
 public:
   SmackRep(const llvm::DataLayout *L, Naming *N, Program *P, Regions *R);
@@ -213,6 +220,12 @@ public:
   const Stmt *zeroFill(unsigned R, const std::vector<ZeroRun> &runs);
   const Expr *load(const llvm::Value *P);
   const Stmt *store(const llvm::Value *P, const llvm::Value *V);
+
+  const Stmt *scanNone(const llvm::CallInst &index, const llvm::CallInst &none);
+  void findSearched(const llvm::Module &M);
+  const Stmt *scanAt(const llvm::Value *P, unsigned long long offset);
+  const Stmt *scanAt(unsigned region, const llvm::Value *P,
+                     unsigned long long offset);
   const Stmt *store(const llvm::Value *P, const Expr *V);
 
   const Stmt *valueAnnotation(const llvm::CallInst &CI);

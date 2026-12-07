@@ -26,6 +26,7 @@ jobs:
             "--exhaustive --folder=c/special",
             "--exhaustive --folder=c/targeted-checks",
             "--exhaustive --folder=c/unroll",
+            "--exhaustive --folder=c/summarize-loops",
             "--exhaustive --folder=c/varargs",
             "--exhaustive --folder=c/inline",
             "--exhaustive --folder=rust/array --languages=rust",
