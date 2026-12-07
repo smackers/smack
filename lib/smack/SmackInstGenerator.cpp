@@ -836,10 +836,11 @@ void SmackInstGenerator::visitLoadInst(llvm::LoadInst &li) {
 }
 
 // Under --zero-init-lambdas a run of zero elements that a global's
-// initializer stores to one memory region is written by a single lambda
-// assignment (SmackRep::zeroFill) instead of one store each, when the run has
-// at least MinZeroRun of them. A shorter run keeps its stores: the verifier
-// turns each lambda into a quantified axiom, which a few stores are not worth.
+// initializer stores to one memory region is written by a lambda assignment
+// (SmackRep::zeroFill) instead of one store each, when the run has at least
+// MinZeroRun of them. One assignment writes all the runs of a region. A
+// shorter run keeps its stores: the verifier turns the lambda into a
+// quantified axiom, which a few stores are not worth.
 // A run extends from its first zero element to its last and ends at a partial
 // store of another value, whose remaining bytes a fill must not set; the
 // initializer stores a global's elements in address order (CodifyStaticInits).
@@ -856,7 +857,8 @@ void SmackInstGenerator::planZeroFills(const llvm::Function &F) {
   std::map<InitTarget, Run> runs;
   auto close = [this](const InitTarget &target, Run &run) {
     if (run.zeros.size() >= MinZeroRun) {
-      zeroFills[target].push_back({run.begin, run.end - run.begin});
+      zeroFills[target.second].push_back(
+          {target.first, run.begin, run.end - run.begin});
       zeroFilled.insert(run.zeros.begin(), run.zeros.end());
     }
     run.zeros.clear();
@@ -880,8 +882,8 @@ void SmackInstGenerator::planZeroFills(const llvm::Function &F) {
     close(run.first, run.second);
 }
 
-// Emits the fills of a global's region before the first store the initializer
-// makes to it. Returns whether `si` is a zero store that a fill replaces.
+// Emits the fill of a memory region before the first store the initializer
+// makes to it. Returns whether `si` is a zero store that the fill replaces.
 bool SmackInstGenerator::zeroInitialized(llvm::StoreInst &si) {
   const llvm::Function *F = si.getFunction();
   if (!SmackOptions::ZeroInitLambdas ||
@@ -893,11 +895,10 @@ bool SmackInstGenerator::zeroInitialized(llvm::StoreInst &si) {
   }
   SmackRep::InitStore S;
   if (rep->initStore(si, S)) {
-    auto fills = zeroFills.find({S.global, S.region});
-    if (fills != zeroFills.end()) {
-      for (const ZeroFill &fill : fills->second)
-        emit(rep->zeroFill(S.global, S.region, fill.first, fill.second));
-      zeroFills.erase(fills);
+    auto fill = zeroFills.find(S.region);
+    if (fill != zeroFills.end()) {
+      emit(rep->zeroFill(S.region, fill->second));
+      zeroFills.erase(fill);
     }
   }
   return zeroFilled.count(&si);

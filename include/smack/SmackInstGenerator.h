@@ -4,6 +4,7 @@
 #ifndef SMACKINSTVISITOR_H
 #define SMACKINSTVISITOR_H
 
+#include "smack/SmackRep.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/InstVisitor.h"
 #include <map>
@@ -25,7 +26,6 @@ class Block;
 class Stmt;
 class Expr;
 class Attr;
-class SmackRep;
 
 class SmackInstGenerator : public llvm::InstVisitor<SmackInstGenerator> {
 
@@ -73,12 +73,10 @@ private:
   const Stmt *recordProcedureCall(const llvm::Value *V,
                                   std::list<const Attr *> attrs);
 
-  // --zero-init-lambdas, in __SMACK_static_init: the fills (offset and
-  // length) still to emit per global and memory region, and the zero stores
-  // that they replace.
+  // --zero-init-lambdas, in __SMACK_static_init: the runs of zeros still to
+  // write per memory region, and the zero stores that they replace.
   typedef std::pair<const llvm::GlobalVariable *, unsigned> InitTarget;
-  typedef std::pair<unsigned long long, unsigned long long> ZeroFill;
-  std::map<InitTarget, std::vector<ZeroFill>> zeroFills;
+  std::map<unsigned, std::vector<SmackRep::ZeroRun>> zeroFills;
   std::set<const llvm::StoreInst *> zeroFilled;
   bool zeroFillsPlanned = false;
   void planZeroFills(const llvm::Function &F);

@@ -20,6 +20,7 @@
 #include <list>
 #include <map>
 #include <sstream>
+#include <vector>
 
 namespace smack {
 
@@ -198,12 +199,18 @@ public:
     bool partial; // writes the first address of its bytes only
   };
 
+  // A run of zeros that a fill writes (--zero-init-lambdas): `length` bytes
+  // of `global` from byte `offset` on.
+  struct ZeroRun {
+    const llvm::GlobalVariable *global;
+    unsigned long long offset, length;
+  };
+
   const Stmt *alloca(llvm::AllocaInst &i);
   const Stmt *memcpy(const llvm::MemCpyInst &msi);
   const Stmt *memset(const llvm::MemSetInst &msi);
   bool initStore(const llvm::StoreInst &si, InitStore &S);
-  const Stmt *zeroFill(const llvm::GlobalVariable *G, unsigned R,
-                       unsigned long long offset, unsigned long long length);
+  const Stmt *zeroFill(unsigned R, const std::vector<ZeroRun> &runs);
   const Expr *load(const llvm::Value *P);
   const Stmt *store(const llvm::Value *P, const llvm::Value *V);
   const Stmt *store(const llvm::Value *P, const Expr *V);

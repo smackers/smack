@@ -425,8 +425,8 @@ def arguments():
 
     translate_group.add_argument(
         '--zero-init-lambdas', action='store_true', default=False,
-        help='''in static initialization, write a run of 16 or more zero
-                elements that a global has in one memory region with one
+        help='''in static initialization, write the runs of 16 or more zero
+                elements that globals have in one memory region with one
                 lambda assignment instead of one store per element''')
 
     translate_group.add_argument(
