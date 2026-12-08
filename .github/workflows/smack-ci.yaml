@@ -94,7 +94,7 @@ jobs:
         shell: bash
         id: set_tag
         run: |
-          if [ ${{ steps.extract_branch.outputs.branch }} == 'master' ]; then echo "##[set-output name=docker_tag;]$(echo stable)" && exit 0; fi
+          if [ ${{ steps.extract_branch.outputs.branch }} == 'main' ]; then echo "##[set-output name=docker_tag;]$(echo stable)" && exit 0; fi
           if [ ${{ steps.extract_branch.outputs.branch }} == 'develop' ]; then echo "##[set-output name=docker_tag;]$(echo latest)" && exit 0; fi
           echo "##[set-output name=docker_tag;]$(echo none)"
 
