@@ -4,7 +4,7 @@
 
 // @flag --unroll=3
 // @expect verified
-// @checkbpl awk '/[$]memset|forall [$]x/ { found=1 } END { exit found }'
+// @checkbpl awk '/[$]memset/ { found=1 } END { exit found }'
 
 // A store under a condition is not a fill: the loop stays.
 

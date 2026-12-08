@@ -14,6 +14,7 @@
 #include "smack/Regions.h"
 #include "smack/SmackWarnings.h"
 #include "smack/Staged.h"
+#include "smack/SummarizeLoops.h"
 
 #include <functional>
 #include <list>
@@ -119,9 +120,6 @@ std::list<Decl *> SmackRep::auxiliaryDeclarations() {
   std::list<Decl *> ds;
   for (auto D : auxDecls)
     ds.push_back(D.second);
-  if (!searched.empty())
-    ds.push_back(Decl::code(Naming::SCAN_AT, "function " + Naming::SCAN_AT +
-                                                 "(p: ref) : bool;\n"));
   return ds;
 }
 
@@ -355,21 +353,19 @@ const Stmt *SmackRep::alloca(llvm::AllocaInst &i) {
   return Stmt::call(Naming::ALLOC, {size}, {naming->get(i)});
 }
 
-// The number of bytes that a memcpy or memset writes, if it is a constant.
-static unsigned blockLength(const llvm::MemIntrinsic &I) {
-  if (auto CI = dyn_cast<ConstantInt>(I.getLength()))
-    return CI->getZExtValue();
-  return std::numeric_limits<unsigned>::max();
-}
-
 const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
-  unsigned length = blockLength(mci);
+  unsigned length;
+  if (auto CI = dyn_cast<ConstantInt>(mci.getLength()))
+    length = CI->getZExtValue();
+  else
+    length = std::numeric_limits<unsigned>::max();
 
   unsigned r1 = regions->idx(mci.getRawDest(), length);
   unsigned r2 = regions->idx(mci.getRawSource(), length);
 
   const Type *T = regions->get(r1).getType();
-  Decl *P = memcpyProc(T ? type(T) : intType(8), length);
+  Decl *P = memcpyProc(T ? type(T) : intType(8), length,
+                       mci.getMetadata(SummarizeLoops::CALL_KIND));
   auxDecls[P->getName()] = P;
 
   const Value *dst = mci.getRawDest(), *src = mci.getRawSource(),
@@ -384,12 +380,17 @@ const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
 }
 
 const Stmt *SmackRep::memset(const llvm::MemSetInst &msi) {
-  unsigned length = blockLength(msi);
+  unsigned length;
+  if (auto CI = dyn_cast<ConstantInt>(msi.getLength()))
+    length = CI->getZExtValue();
+  else
+    length = std::numeric_limits<unsigned>::max();
 
   unsigned r = regions->idx(msi.getRawDest(), length);
 
   const Type *T = regions->get(r).getType();
-  Decl *P = memsetProc(T ? type(T) : intType(8), length);
+  Decl *P = memsetProc(T ? type(T) : intType(8), length,
+                       msi.getMetadata(SummarizeLoops::CALL_KIND));
   auxDecls[P->getName()] = P;
 
   const Value *dst = msi.getRawDest(), *val = msi.getValue(),
@@ -475,124 +476,6 @@ const Stmt *SmackRep::zeroFill(unsigned R, const std::vector<ZeroRun> &runs) {
   return Stmt::assign(
       M, Expr::lambda({{"$x", Naming::PTR_TYPE}},
                       Expr::ifThenElse(inside[0], zero, Expr::sel(M, x))));
-}
-
-// What an instruction without side effects computes, as an expression over
-// its operands.
-static const Expr *value(SmackRep &R, const llvm::Instruction &I) {
-  if (auto B = dyn_cast<BinaryOperator>(&I))
-    return R.bop(B);
-  if (auto C = dyn_cast<CmpInst>(&I))
-    return R.cmp(C);
-  if (auto C = dyn_cast<CastInst>(&I))
-    return R.cast(C);
-  if (auto G = dyn_cast<GetElementPtrInst>(&I))
-    return R.ptrArith(G);
-  if (auto S = dyn_cast<SelectInst>(&I))
-    return R.select(S);
-  if (auto L = dyn_cast<LoadInst>(&I))
-    return R.load(L->getPointerOperand());
-  llvm_unreachable("Unexpected instruction in a loop summary.");
-}
-
-// --summarize-loops: the assumption of a search loop. The instructions from
-//   k = __SMACK_scan_index()
-// to
-//   __SMACK_scan_none(k, x, lo, hi, stride, c1, ..., cn)
-// compute, for iteration k of the loop, the address x that it reads and
-// whether each early exit leaves (c1, ..., cn). With k == ($x - lo) / stride
-// they become
-//   assume (forall $x: ref :: lo <= $x && $x < hi ==> !(c1 || ... || cn));
-// For a stride above one, only the addresses that the loop reads count. The
-// solver uses the assumption at the addresses that scanAt gives it, and the
-// first address of the range is one of them.
-const Stmt *SmackRep::scanNone(const llvm::CallInst &index,
-                               const llvm::CallInst &none) {
-  auto X = none.getArgOperand(1);
-  const Expr *lo = expr(none.getArgOperand(2));
-  const Expr *hi = expr(none.getArgOperand(3));
-  auto stride = llvm::cast<ConstantInt>(none.getArgOperand(4))->getZExtValue();
-  unsigned width = index.getType()->getIntegerBitWidth();
-
-  const Expr *x = Expr::id("$x");
-  const Expr *k = pointerToInteger(Expr::fn("$sub.ref", x, lo), width);
-  const Expr *range = Expr::and_(Expr::fn("$sle.ref.bool", lo, x),
-                                 Expr::fn("$slt.ref.bool", x, hi));
-  if (stride > 1) {
-    const Expr *s = integerLit((unsigned long long)stride, width);
-    range = Expr::and_(range, Expr::eq(Expr::fn(opName("$urem", {width}), k, s),
-                                       integerLit(0ULL, width)));
-    k = Expr::fn(opName("$udiv", {width}), k, s);
-  }
-
-  bound[&index] = k;
-  bound[X] = x;
-  for (auto I = index.getNextNode(); I != &none; I = I->getNextNode())
-    if (I != X)
-      bound[I] = value(*this, *I);
-  const Expr *leaves = nullptr;
-  for (unsigned i = 5; i < none.arg_size(); i++) {
-    const Expr *c = Expr::eq(expr(none.getArgOperand(i)), integerLit(1ULL, 1));
-    leaves = leaves ? Expr::or_(leaves, c) : c;
-  }
-  bound.clear();
-  return Stmt::assume(Expr::and_(
-      Expr::fn(Naming::SCAN_AT, lo),
-      Expr::forall({{"$x", Naming::PTR_TYPE}}, Expr::fn(Naming::SCAN_AT, x),
-                   Expr::impl(range, Expr::not_(leaves)))));
-}
-
-// --summarize-loops. The solver uses the assumption of a search loop only at
-// the addresses that it is given: those x with $scan.at(x). They are the
-// addresses that the program itself mentions when it reads or writes a region
-// that a search loop walks: each such load and store is followed by its own.
-// The other regions give none: the assumption of a loop that looks up a table
-// for each element would otherwise be used again at every address of the
-// table. The contents of a block also change at addresses that nothing
-// mentions: after a store, and at the two ends of a block that is filled,
-// copied or searched.
-// Returns `assume $scan.at(P + offset)` for an address in the region of P, or
-// null when no search loop walks that region.
-const Stmt *SmackRep::scanAt(const llvm::Value *P, unsigned long long offset) {
-  if (searched.empty())
-    return nullptr;
-  return scanAt(regions->idx(P), P, offset);
-}
-
-const Stmt *SmackRep::scanAt(unsigned region, const llvm::Value *P,
-                             unsigned long long offset) {
-  if (!searched.count(region))
-    return nullptr;
-  return Stmt::assume(Expr::fn(Naming::SCAN_AT, pa(expr(P), offset)));
-}
-
-// --summarize-loops: the regions that the search loops of the module walk.
-// What a region holds may have been copied from another one, and a fact about
-// the source is then a fact about the copy, so the sources count as well.
-void SmackRep::findSearched(const llvm::Module &M) {
-  auto none = M.getFunction(Naming::SCAN_NONE);
-  if (!none)
-    return;
-  for (auto U : none->users())
-    if (auto C = dyn_cast<CallInst>(U))
-      searched.insert(regions->idx(C->getArgOperand(1)));
-
-  std::vector<std::pair<unsigned, unsigned>> copies;
-  for (auto &F : M)
-    for (auto &B : F)
-      for (auto &I : B)
-        if (auto T = dyn_cast<MemTransferInst>(&I)) {
-          unsigned length = blockLength(*T);
-          copies.push_back({regions->idx(T->getRawDest(), length),
-                            regions->idx(T->getRawSource(), length)});
-        }
-  bool grew;
-  do {
-    grew = false;
-    for (auto &copy : copies)
-      if (searched.count(copy.first) && searched.insert(copy.second).second)
-        grew = true;
-  } while (grew);
 }
 
 const Stmt *SmackRep::valueAnnotation(const CallInst &CI) {
@@ -1050,10 +933,6 @@ const Expr *SmackRep::ptrArith(
 const Expr *SmackRep::expr(const llvm::Value *v, bool isConstIntUnsigned,
                            bool isUnsignedInst) {
   using namespace llvm;
-
-  auto B = bound.find(v);
-  if (B != bound.end())
-    return B->second;
 
   if (isa<const Constant>(v)) {
     v = v->stripPointerCastsAndAliases();
@@ -1888,22 +1767,14 @@ void SmackRep::intrinsicSummary(const std::string &fn, const std::string &type,
   auxDecls[fn] = Decl::code(fn, s.str());
 }
 
-// The map after a memcpy or memset is `map`: under --memory-intrinsic-summaries
-// a function of the map before, and under --summarize-loops, where a loop that
-// copies or fills a block becomes one, a lambda. `facts` are the addresses
-// that the block gives to the search assumptions (see scanAt).
-static void blockWrite(std::stringstream &s, const std::string &map,
-                       const std::vector<std::string> &facts) {
-  if (SmackOptions::MemoryModelImpls) {
-    s << "\n{\n  M.ret := " << map << ";\n";
-    for (auto &f : facts)
-      s << "  assume " << f << ";\n";
-    s << "}\n";
-  } else {
+// A memcpy or memset after which the map is `map`: under
+// --memory-intrinsic-summaries a function of the map before, and for a call
+// that --summarize-loops put in place of a loop, a lambda.
+static void blockWrite(std::stringstream &s, const std::string &map) {
+  if (SmackOptions::MemoryModelImpls)
+    s << "\n{\n  M.ret := " << map << ";\n}\n";
+  else
     s << ";\nensures M.ret == " << map << ";\n";
-    for (auto &f : facts)
-      s << "ensures " << f << ";\n";
-  }
 }
 
 // Offsets inside the scalar-expanded intrinsics must be pointer literals
@@ -1915,7 +1786,7 @@ std::string SmackRep::ptrOffset(unsigned offset) {
   return t.str();
 }
 
-Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
+Decl *SmackRep::memcpyProc(std::string type, unsigned length, bool loop) {
   std::stringstream s;
 
   std::string name = Naming::MEMCPY + "." + type;
@@ -1928,6 +1799,9 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
         "warning: memory intrinsic length exceeds threshold (" +
         std::to_string(SmackOptions::MemoryIntrinsicThreshold) +
         "adding quantifiers.");
+  // A call that --summarize-loops put in place of a loop has its own model.
+  if (loop && !no_quantifiers && !readOverCopy())
+    name = name + ".loop";
 
   s << "procedure " << name << "("
     << "M.dst: [ref] " << type << ", "
@@ -1952,7 +1826,7 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
     s << "}"
       << "\n";
 
-  } else if (readOverCopy() || SmackOptions::summarizeLoops()) {
+  } else if (readOverCopy() || loop) {
     std::string map = "(lambda x: ref :: if $sle.ref.bool(dst,x) && "
                       "$slt.ref.bool(x,$add.ref(dst,len)) then "
                       "M.src[$add.ref($sub.ref(src,dst),x)] else M.dst[x])";
@@ -1964,17 +1838,7 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
                        "smack.copy.read", "S[$add.ref($sub.ref(src,dst),x)]");
       map = fn + "(M.dst, M.src, dst, src, len)";
     }
-    // For the search loops of --summarize-loops (see scanAt): the two ends of
-    // the block, and the addresses that match those given inside the source.
-    const std::string at = Naming::SCAN_AT;
-    std::vector<std::string> facts;
-    if (!searched.empty())
-      facts = {at + "(dst) && " + at + "($add.ref(dst,len))",
-               "(forall x: ref :: {" + at +
-                   "(x)} $sle.ref.bool(src,x) && "
-                   "$slt.ref.bool(x,$add.ref(src,len)) ==> " +
-                   at + "($add.ref($sub.ref(dst,src),x)))"};
-    blockWrite(s, map, facts);
+    blockWrite(s, map);
 
   } else if (SmackOptions::MemoryModelImpls) {
     s << "\n"
@@ -2020,7 +1884,7 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
   return Decl::code(name, s.str());
 }
 
-Decl *SmackRep::memsetProc(std::string type, unsigned length) {
+Decl *SmackRep::memsetProc(std::string type, unsigned length, bool loop) {
   std::stringstream s;
 
   std::string name = Naming::MEMSET + "." + type;
@@ -2033,6 +1897,9 @@ Decl *SmackRep::memsetProc(std::string type, unsigned length) {
         "warning: memory intrinsic length exceeds threshold (" +
         std::to_string(SmackOptions::MemoryIntrinsicThreshold) +
         "adding quantifiers.");
+  // A call that --summarize-loops put in place of a loop has its own model.
+  if (loop && !no_quantifiers && !readOverCopy())
+    name = name + ".loop";
 
   s << "procedure " << name << "("
     << "M: [ref] " << type << ", "
@@ -2055,7 +1922,7 @@ Decl *SmackRep::memsetProc(std::string type, unsigned length) {
     s << "}"
       << "\n";
 
-  } else if (readOverCopy() || SmackOptions::summarizeLoops()) {
+  } else if (readOverCopy() || loop) {
     std::string map = "(lambda x: ref :: if $sle.ref.bool(dst,x) && "
                       "$slt.ref.bool(x,$add.ref(dst,len)) then val else M[x])";
     if (readOverCopy()) {
@@ -2066,11 +1933,7 @@ Decl *SmackRep::memsetProc(std::string type, unsigned length) {
                        "smack.set.read", "val");
       map = fn + "(M, dst, val, len)";
     }
-    const std::string at = Naming::SCAN_AT;
-    std::vector<std::string> facts;
-    if (!searched.empty())
-      facts = {at + "(dst) && " + at + "($add.ref(dst,len))"};
-    blockWrite(s, map, facts);
+    blockWrite(s, map);
 
   } else if (SmackOptions::MemoryModelImpls) {
     s << "\n"

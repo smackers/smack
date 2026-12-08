@@ -20,11 +20,6 @@ const Expr *Expr::forall(std::list<Binding> vars, const Expr *e) {
   return new QuantExpr(QuantExpr::Forall, vars, e);
 }
 
-const Expr *Expr::forall(std::list<Binding> vars, const Expr *trigger,
-                         const Expr *e) {
-  return new QuantExpr(QuantExpr::Forall, vars, e, trigger);
-}
-
 const Expr *Expr::lambda(std::list<Binding> vars, const Expr *e) {
   return new QuantExpr(QuantExpr::Lambda, vars, e);
 }
@@ -493,10 +488,7 @@ void QuantExpr::print(std::ostream &os) const {
     break;
   }
   print_seq<Binding>(os, vars, ", ");
-  os << " :: ";
-  if (trigger)
-    os << "{" << trigger << "} ";
-  os << expr << ")";
+  os << " :: " << expr << ")";
 }
 
 void SelExpr::print(std::ostream &os) const {

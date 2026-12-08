@@ -4,7 +4,7 @@
 
 #include "smack/SummarizeLoops.h"
 #include "smack/Debug.h"
-#include "smack/Naming.h"
+#include "smack/Prelude.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/Triple.h"
 #include "llvm/Analysis/AliasAnalysis.h"
@@ -36,17 +36,24 @@ using namespace llvm;
 
 namespace {
 
-// One way out of a loop: block `From` leaves to `To` when `Cond` is `OnTrue`.
+// One way out of a loop: block `From` leaves to `To`.
 struct Exit {
   BasicBlock *From, *To;
-  Value *Cond;
-  bool OnTrue;
   unsigned At;       // position of `From` on the loop's path
   const SCEV *Count; // how many iterations finish before this exit leaves;
                      // null if LLVM cannot tell
 };
 
 typedef ValueToValueMapTy Values;
+
+// LLVM can compute `S` before the loop, with integer types that SMACK
+// declares. LLVM describes `n % 4` as a truncation of `n` to two bits.
+bool expandable(const SCEV *S, ScalarEvolution &SE) {
+  return isSafeToExpand(S, SE) && !SCEVExprContains(S, [](const SCEV *X) {
+           auto *T = dyn_cast<IntegerType>(X->getType());
+           return T && !is_contained(IntOpGen::INTEGER_SIZES, T->getBitWidth());
+         });
+}
 
 class Summary {
   Loop *L;
@@ -64,7 +71,6 @@ class Summary {
   bool path();
   bool body();
   bool update();
-  bool search();
   void tidy();
 
   const SCEVAddRecExpr *walk(Value *P, uint64_t &Stride);
@@ -87,7 +93,7 @@ public:
         Idx(DL.getIntPtrType(F.getContext())) {}
 
   bool run() {
-    if (!path() || !body() || !(Store ? update() : search()))
+    if (!path() || !body() || !Store || !update())
       return false;
     tidy();
     return true;
@@ -115,8 +121,7 @@ bool Summary::path() {
     if (Inside != 1)
       return false;
     if (Out)
-      Exits.push_back({B, Out, Br->getCondition(), Br->getSuccessor(0) == Out,
-                       (unsigned)Path.size(), nullptr});
+      Exits.push_back({B, Out, (unsigned)Path.size(), nullptr});
     Path.push_back(B);
     if (B == L->getLoopLatch())
       break;
@@ -138,8 +143,7 @@ bool Summary::body() {
         auto *AR = B == L->getHeader() && SE.isSCEVable(I.getType())
                        ? dyn_cast<SCEVAddRecExpr>(SE.getSCEV(&I))
                        : nullptr;
-        if (!AR || AR->getLoop() != L || !AR->isAffine() ||
-            !isSafeToExpand(AR, SE))
+        if (!AR || AR->getLoop() != L || !AR->isAffine() || !expandable(AR, SE))
           return false;
       } else if (auto *S = dyn_cast<StoreInst>(&I)) {
         if (Store || !S->isSimple())
@@ -157,7 +161,7 @@ bool Summary::body() {
     }
   for (Exit &E : Exits) {
     const SCEV *C = SE.getExitCount(L, E.From);
-    if (!isa<SCEVCouldNotCompute>(C) && isSafeToExpand(C, SE))
+    if (!isa<SCEVCouldNotCompute>(C) && expandable(C, SE))
       E.Count = C;
   }
   return true;
@@ -167,7 +171,7 @@ bool Summary::body() {
 const SCEVAddRecExpr *Summary::walk(Value *P, uint64_t &Stride) {
   auto *AR = dyn_cast<SCEVAddRecExpr>(SE.getSCEV(P));
   if (!AR || AR->getLoop() != L || !AR->isAffine() ||
-      !isSafeToExpand(AR->getStart(), SE))
+      !expandable(AR->getStart(), SE))
     return nullptr;
   auto *Step = dyn_cast<SCEVConstant>(AR->getStepRecurrence(SE));
   if (!Step || !Step->getAPInt().isStrictlyPositive())
@@ -198,7 +202,7 @@ void Summary::iteration(Value *Index, unsigned Last, Values &VM) {
           &I == Store)
         continue;
       Instruction *C = I.clone();
-      // The iteration number may lie outside the loop's range.
+      // The copy runs before the loop and keeps no flag of the original.
       C->dropPoisonGeneratingFlags();
       C->insertBefore(End);
       RemapInstruction(C, VM, RF_NoModuleLevelChanges | RF_IgnoreMissingLocals);
@@ -244,7 +248,7 @@ bool Summary::update() {
       return false;
     if (!Zero) {
       Byte = SE.getSCEV(V);
-      if (!SE.isLoopInvariant(Byte, L) || !isSafeToExpand(Byte, SE))
+      if (!SE.isLoopInvariant(Byte, L) || !expandable(Byte, SE))
         return false;
     }
   }
@@ -265,10 +269,10 @@ bool Summary::update() {
   BasicBlock *Out = leave(E, Last);
 
   IRBuilder<> B(Out->getTerminator());
-  if (From)
-    B.CreateMemCpy(Dst, MaybeAlign(1), Src, MaybeAlign(1), Len);
-  else
-    B.CreateMemSet(Dst, Val, Len, MaybeAlign(1));
+  CallInst *Write =
+      From ? B.CreateMemCpy(Dst, MaybeAlign(1), Src, MaybeAlign(1), Len)
+           : B.CreateMemSet(Dst, Val, Len, MaybeAlign(1));
+  Write->setMetadata(SummarizeLoops::CALL_KIND, MDNode::get(C, {}));
 
   // A forward copy reads elements that it has already written when the source
   // starts below the destination and reaches into it. The loop stays for that
@@ -287,132 +291,6 @@ bool Summary::update() {
   } else
     Br = BranchInst::Create(Out);
   ReplaceInstWithInst(End, Br);
-  return true;
-}
-
-// A loop that only reads memory and leaves early when it finds something:
-// besides at most one exit that LLVM can count, exits that it cannot.
-//
-//   w = any iteration number
-//   found = w is in range and iteration w leaves early
-//   assume: no iteration before (found ? w : the range's end) leaves early
-//   if (found) leave as iteration w does, else leave by the counted exit
-//
-// A search without a counted exit only ends by finding.
-bool Summary::search() {
-  const Exit *Counted = nullptr;
-  std::vector<const Exit *> Early;
-  for (const Exit &E : Exits)
-    if (!E.Count)
-      Early.push_back(&E);
-    else if (Counted)
-      return false;
-    else
-      Counted = &E;
-  if (Early.empty())
-    return false;
-  // The early exits are tested all before or all after the counted one.
-  bool Before = Counted && Early.back()->At < Counted->At;
-  if (Counted && !Before && Early.front()->At < Counted->At)
-    return false;
-  // SMACK's integer encoding does not model these precisely.
-  for (BasicBlock *B : Path)
-    for (Instruction &I : *B)
-      if (I.isShift() || I.isBitwiseLogicOp())
-        return false;
-  // The assumption's quantifier binds the address that a load reads. There
-  // is one assumption for each block of memory that the loop walks through,
-  // so that a read or a write of any of them brings it up in the solver.
-  struct Walk {
-    LoadInst *Read;
-    const SCEVAddRecExpr *Addr;
-    uint64_t Stride;
-  };
-  std::vector<Walk> Walks;
-  for (LoadInst *Ld : Loads) {
-    uint64_t Stride;
-    const SCEVAddRecExpr *A = walk(Ld->getPointerOperand(), Stride);
-    if (A && none_of(Walks, [&](const Walk &W) { return W.Addr == A; }))
-      Walks.push_back({Ld, A, Stride});
-  }
-  if (Walks.empty())
-    return false;
-
-  LLVMContext &C = F.getContext();
-  Module *M = F.getParent();
-  unsigned Last = Early.back()->At;
-  IRBuilder<> B(End);
-  Value *True = B.getTrue(), *False = B.getFalse();
-  auto Taken = [&](const Exit &E, Values &VM) {
-    Value *Cond = at(E.Cond, VM);
-    return E.OnTrue ? Cond : B.CreateSelect(Cond, False, True);
-  };
-
-  // The counted exit, with the values of the iteration that takes it.
-  Value *Range = Counted ? expand(times(*Counted, Before), Idx) : nullptr;
-  BasicBlock *Normal;
-  if (Counted) {
-    Values Exit;
-    iteration(expand(times(*Counted, false), Idx), Counted->At, Exit);
-    Normal = leave(*Counted, Exit);
-  } else {
-    Normal = BasicBlock::Create(C, "summary", &F);
-    new UnreachableInst(C, Normal);
-  }
-
-  // Iteration w.
-  Value *W =
-      B.CreateCall(M->getOrInsertFunction("__SMACK_nondet_unsigned_long", Idx));
-  Values AtW;
-  iteration(W, Last, AtW);
-  Value *Found = False;
-  for (auto E = Early.rbegin(); E != Early.rend(); ++E)
-    Found = B.CreateSelect(Taken(**E, AtW), True, Found);
-  if (Range)
-    Found = B.CreateSelect(B.CreateICmpULT(W, Range), Found, False);
-  Found = B.CreateSelect(B.CreateICmpSGE(W, ConstantInt::get(Idx, 0)), Found,
-                         False);
-  Value *Limit = Range ? B.CreateSelect(Found, W, Range) : W;
-
-  // No early exit before `Limit`: iteration k, for the k whose address the
-  // quantifier binds. Nothing computed between the two calls is used after
-  // them, so the addresses come first.
-  std::vector<std::pair<Value *, Value *>> Bounds;
-  for (const Walk &Wk : Walks) {
-    Type *PT = Wk.Read->getPointerOperandType();
-    const SCEV *Bytes =
-        SE.getMulExpr(SE.getSCEV(Limit), SE.getConstant(Idx, Wk.Stride));
-    Bounds.push_back({expand(Wk.Addr->getStart(), PT),
-                      expand(SE.getAddExpr(Wk.Addr->getStart(), Bytes), PT)});
-  }
-  for (size_t I = 0; I < Walks.size(); ++I) {
-    Value *K = B.CreateCall(M->getOrInsertFunction(Naming::SCAN_INDEX, Idx));
-    Values AtK;
-    iteration(K, Last, AtK);
-    std::vector<Value *> Args = {
-        K, cast<LoadInst>(at(Walks[I].Read, AtK))->getPointerOperand(),
-        Bounds[I].first, Bounds[I].second,
-        ConstantInt::get(Idx, Walks[I].Stride)};
-    for (const Exit *E : Early)
-      Args.push_back(Taken(*E, AtK));
-    B.CreateCall(
-        M->getOrInsertFunction(Naming::SCAN_NONE,
-                               FunctionType::get(Type::getVoidTy(C), true)),
-        Args);
-  }
-
-  // Leave by the first early exit that iteration w takes.
-  BasicBlock *Next = leave(*Early.back(), AtW);
-  for (size_t I = Early.size() - 1; I-- > 0;) {
-    const Exit &E = *Early[I];
-    BasicBlock *Out = leave(E, AtW);
-    BasicBlock *Test = BasicBlock::Create(C, "summary", &F, Next);
-    BranchInst::Create(E.OnTrue ? Out : Next, E.OnTrue ? Next : Out,
-                       at(E.Cond, AtW), Test)
-        ->setDebugLoc(End->getDebugLoc());
-    Next = Test;
-  }
-  ReplaceInstWithInst(End, BranchInst::Create(Next, Normal, Found));
   return true;
 }
 
@@ -445,6 +323,7 @@ void Summary::tidy() {
 } // namespace
 
 char SummarizeLoops::ID = 0;
+const char *const SummarizeLoops::CALL_KIND = "smack.loop.summary";
 
 StringRef SummarizeLoops::getPassName() const { return "SummarizeLoops"; }
 

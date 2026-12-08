@@ -461,33 +461,6 @@ void SmackInstGenerator::annotate(llvm::Instruction &I, Block *B) {
   }
 }
 
-void SmackInstGenerator::visit(llvm::Instruction &I) {
-  if (auto CI = dyn_cast<CallInst>(&I))
-    if (auto F = CI->getCalledFunction())
-      if (F->getName() == Naming::SCAN_INDEX)
-        scanNone(*CI);
-  if (!skipTo)
-    return llvm::InstVisitor<SmackInstGenerator>::visit(I);
-  nextInst++;
-  if (&I == skipTo)
-    skipTo = nullptr;
-}
-
-// --summarize-loops: the instructions from a call of __SMACK_scan_index to
-// the call of __SMACK_scan_none that uses it become one quantified assume.
-void SmackInstGenerator::scanNone(llvm::CallInst &index) {
-  llvm::CallInst *none = nullptr;
-  for (auto U : index.users())
-    if (auto C = dyn_cast<CallInst>(U))
-      if (C->getCalledFunction() &&
-          C->getCalledFunction()->getName() == Naming::SCAN_NONE)
-        none = C;
-  assert(none && none->getParent() == index.getParent() &&
-         "Expected the end of the search assumption.");
-  emit(rep->scanNone(index, *none));
-  skipTo = none;
-}
-
 void SmackInstGenerator::processInstruction(llvm::Instruction &inst) {
   SDEBUG(errs() << "Inst: " << inst << "\n");
   annotate(inst, currBlock);
@@ -849,9 +822,6 @@ void SmackInstGenerator::visitLoadInst(llvm::LoadInst &li) {
   }
 
   emit(Stmt::assign(rep->expr(&li), E));
-  // For the search loops of --summarize-loops: the address that is read.
-  if (auto At = rep->scanAt(P, 0))
-    emit(At);
   auto LValues = sourceLValues(P);
   rememberLoadSourceExpr(li, LValues);
   recordDerivedLValues(LValues, &li);
@@ -928,9 +898,6 @@ bool SmackInstGenerator::zeroInitialized(llvm::StoreInst &si) {
     auto fill = zeroFills.find(S.region);
     if (fill != zeroFills.end()) {
       emit(rep->zeroFill(S.region, fill->second));
-      for (const SmackRep::ZeroRun &run : fill->second)
-        if (auto At = rep->scanAt(S.region, run.global, run.offset))
-          emit(At);
       zeroFills.erase(fill);
     }
   }
@@ -951,18 +918,6 @@ void SmackInstGenerator::visitStoreInst(llvm::StoreInst &si) {
     emit(Stmt::assign(M, E));
   } else if (!filled) {
     emit(rep->store(P, V));
-    // For the search loops of --summarize-loops: the address that is written
-    // and the one after it. An initializer writes every element of a global,
-    // so each address after one of its stores is that of another.
-    if (auto At = rep->scanAt(P, 0))
-      emit(At);
-    if (si.getFunction()->getName() != Naming::STATIC_INIT_PROC)
-      if (auto At = rep->scanAt(
-              P, si.getModule()
-                     ->getDataLayout()
-                     .getTypeStoreSize(si.getValueOperand()->getType())
-                     .getFixedSize()))
-        emit(At);
     if (const Stmt *inverseAssume = rep->inverseFPCastAssume(&si)) {
       emit(inverseAssume);
     }
@@ -1001,8 +956,6 @@ void SmackInstGenerator::visitAtomicCmpXchgInst(llvm::AtomicCmpXchgInst &i) {
   emit(Stmt::assign(res, mem));
   emit(rep->store(i.getOperand(0),
                   Expr::ifThenElse(Expr::eq(mem, cmp), swp, mem)));
-  if (auto At = rep->scanAt(i.getOperand(0), 0))
-    emit(At);
 }
 
 void SmackInstGenerator::visitAtomicRMWInst(llvm::AtomicRMWInst &i) {
@@ -1020,8 +973,6 @@ void SmackInstGenerator::visitAtomicRMWInst(llvm::AtomicRMWInst &i) {
                                                  i.getOperation()),
                                              {valT}),
                                  mem, val)));
-  if (auto At = rep->scanAt(i.getPointerOperand(), 0))
-    emit(At);
 }
 
 void SmackInstGenerator::visitGetElementPtrInst(llvm::GetElementPtrInst &I) {

@@ -432,8 +432,7 @@ def arguments():
     translate_group.add_argument(
         '--summarize-loops', action='store_true', default=False,
         help='''replace a loop that fills or copies a block of memory with
-                one lambda assignment, and a loop that searches a block of
-                memory with one quantified assumption''')
+                one lambda assignment''')
 
     translate_group.add_argument(
         '--no-memory-splitting',

@@ -55,9 +55,6 @@ public:
   static const std::string INITIALIZE_PROC;
   static const std::string STATIC_INIT_PROC;
   static const std::string LOOP_EXIT;
-  static const std::string SCAN_INDEX;
-  static const std::string SCAN_NONE;
-  static const std::string SCAN_AT;
 
   static const std::string MEMORY;
   static const std::string ALLOC;

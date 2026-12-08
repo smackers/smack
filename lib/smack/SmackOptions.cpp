@@ -118,8 +118,7 @@ const llvm::cl::opt<bool> SmackOptions::ZeroInitLambdas(
 const llvm::cl::opt<bool> SmackOptions::SummarizeLoops(
     "summarize-loops",
     llvm::cl::desc("Replace a loop that fills or copies a block of memory "
-                   "with one lambda assignment, and a loop that searches a "
-                   "block of memory with one quantified assumption"));
+                   "with one lambda assignment"));
 
 const llvm::cl::opt<unsigned> SmackOptions::UnrollBound(
     "unroll-bound",
