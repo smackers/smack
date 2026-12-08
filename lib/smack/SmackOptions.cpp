@@ -115,6 +115,11 @@ const llvm::cl::opt<bool> SmackOptions::ZeroInitLambdas(
                    "zero elements that globals have in one memory region with "
                    "one lambda assignment instead of one store per element"));
 
+const llvm::cl::opt<bool> SmackOptions::SummarizeLoops(
+    "summarize-loops",
+    llvm::cl::desc("Replace a loop that fills or copies a block of memory "
+                   "with one lambda assignment"));
+
 const llvm::cl::opt<unsigned> SmackOptions::UnrollBound(
     "unroll-bound",
     llvm::cl::desc("The loop unrolling bound the back-end verifier will be "
@@ -146,6 +151,12 @@ bool SmackOptions::isEntryPoint(llvm::StringRef name) {
     if (name == EP)
       return true;
   return false;
+}
+
+// --summarize-loops has no effect with memory-safety checks, which a summary
+// would skip, or with bit-vector pointers.
+bool SmackOptions::summarizeLoops() {
+  return SummarizeLoops && !MemorySafety && !BitPrecisePointers;
 }
 
 bool SmackOptions::shouldCheckFunction(llvm::StringRef name) {

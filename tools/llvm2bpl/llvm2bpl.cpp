@@ -46,6 +46,7 @@
 #include "smack/SmackModuleGenerator.h"
 #include "smack/SmackOptions.h"
 #include "smack/SplitAggregateValue.h"
+#include "smack/SummarizeLoops.h"
 #include "smack/VerifierCodeMetadata.h"
 #include "utils/Devirt.h"
 #include "utils/InitializePasses.h"
@@ -201,6 +202,10 @@ int main(int argc, char **argv) {
   // Shaobo: sea-dsa is inconsistent with the pass below.
   // pass_manager.add(llvm::createInternalizePass());
   pass_manager.add(llvm::createPromoteMemoryToRegisterPass());
+
+  // Before the unrolling: a loop that becomes one assignment needs none.
+  if (smack::SmackOptions::summarizeLoops())
+    pass_manager.add(new smack::SummarizeLoops());
 
   if (StaticUnroll) {
     pass_manager.add(llvm::createLoopSimplifyPass());

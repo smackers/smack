@@ -14,6 +14,7 @@
 #include "smack/Regions.h"
 #include "smack/SmackWarnings.h"
 #include "smack/Staged.h"
+#include "smack/SummarizeLoops.h"
 
 #include <functional>
 #include <list>
@@ -352,6 +353,19 @@ const Stmt *SmackRep::alloca(llvm::AllocaInst &i) {
   return Stmt::call(Naming::ALLOC, {size}, {naming->get(i)});
 }
 
+// `M := (lambda $x: ref :: if dst <= $x && $x < dst + len then v else M[$x])`
+// for a memset or memcpy call that --summarize-loops put in place of a loop,
+// where `v` is the value at address `$x`.
+static const Stmt *blockWrite(const Expr *M, const Expr *dst, const Expr *len,
+                              const Expr *x, const Expr *v) {
+  const Expr *inside =
+      Expr::and_(Expr::fn("$sle.ref.bool", dst, x),
+                 Expr::fn("$slt.ref.bool", x, Expr::fn("$add.ref", dst, len)));
+  return Stmt::assign(
+      M, Expr::lambda({{"$x", Naming::PTR_TYPE}},
+                      Expr::ifThenElse(inside, v, Expr::sel(M, x))));
+}
+
 const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
   unsigned length;
   if (auto CI = dyn_cast<ConstantInt>(mci.getLength()))
@@ -362,12 +376,22 @@ const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
   unsigned r1 = regions->idx(mci.getRawDest(), length);
   unsigned r2 = regions->idx(mci.getRawSource(), length);
 
+  const Value *dst = mci.getRawDest(), *src = mci.getRawSource(),
+              *len = mci.getLength();
+
+  if (mci.getMetadata(SummarizeLoops::CALL_KIND)) {
+    const Expr *x = Expr::id("$x");
+    return blockWrite(
+        Expr::id(memReg(r1)), expr(dst),
+        integerToPointer(expr(len), len->getType()->getIntegerBitWidth()), x,
+        Expr::sel(Expr::id(memReg(r2)),
+                  Expr::fn("$add.ref",
+                           Expr::fn("$sub.ref", expr(src), expr(dst)), x)));
+  }
+
   const Type *T = regions->get(r1).getType();
   Decl *P = memcpyProc(T ? type(T) : intType(8), length);
   auxDecls[P->getName()] = P;
-
-  const Value *dst = mci.getRawDest(), *src = mci.getRawSource(),
-              *len = mci.getLength();
 
   return Stmt::call(
       P->getName(),
@@ -386,12 +410,18 @@ const Stmt *SmackRep::memset(const llvm::MemSetInst &msi) {
 
   unsigned r = regions->idx(msi.getRawDest(), length);
 
+  const Value *dst = msi.getRawDest(), *val = msi.getValue(),
+              *len = msi.getLength();
+
+  if (msi.getMetadata(SummarizeLoops::CALL_KIND))
+    return blockWrite(
+        Expr::id(memReg(r)), expr(dst),
+        integerToPointer(expr(len), len->getType()->getIntegerBitWidth()),
+        Expr::id("$x"), expr(val));
+
   const Type *T = regions->get(r).getType();
   Decl *P = memsetProc(T ? type(T) : intType(8), length);
   auxDecls[P->getName()] = P;
-
-  const Value *dst = msi.getRawDest(), *val = msi.getValue(),
-              *len = msi.getLength();
 
   return Stmt::call(
       P->getName(),

@@ -127,6 +127,7 @@ add_library(smackTranslator STATIC
   include/smack/SmackWarnings.h
   include/smack/LoopBoundWarnings.h
   include/smack/LowerVarArgs.h
+  include/smack/SummarizeLoops.h
   lib/smack/AddTiming.cpp
   lib/smack/BoogieAst.cpp
   lib/smack/BplFilePrinter.cpp
@@ -156,6 +157,7 @@ add_library(smackTranslator STATIC
   lib/smack/SmackWarnings.cpp
   lib/smack/LoopBoundWarnings.cpp
   lib/smack/LowerVarArgs.cpp
+  lib/smack/SummarizeLoops.cpp
 )
 
 add_executable(llvm2bpl

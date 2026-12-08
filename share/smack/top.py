@@ -430,6 +430,11 @@ def arguments():
                 lambda assignment instead of one store per element''')
 
     translate_group.add_argument(
+        '--summarize-loops', action='store_true', default=False,
+        help='''replace a loop that fills or copies a block of memory with
+                one lambda assignment''')
+
+    translate_group.add_argument(
         '--no-memory-splitting',
         action="store_true",
         default=False,
@@ -830,6 +835,8 @@ def llvm_to_bpl(args):
         cmd += ['-memory-intrinsic-summaries']
     if args.zero_init_lambdas:
         cmd += ['-zero-init-lambdas']
+    if args.summarize_loops:
+        cmd += ['-summarize-loops']
     if args.no_memory_splitting:
         cmd += ['-no-memory-splitting']
     if args.check.contains_mem_safe_props():

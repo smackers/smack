@@ -38,6 +38,7 @@ public:
   static const llvm::cl::opt<bool> MemoryIntrinsicTriggers;
   static const llvm::cl::opt<bool> MemoryIntrinsicSummaries;
   static const llvm::cl::opt<bool> ZeroInitLambdas;
+  static const llvm::cl::opt<bool> SummarizeLoops;
   static const llvm::cl::opt<unsigned> UnrollBound;
   static const llvm::cl::opt<LLVMAssumeType> LLVMAssumes;
   static const llvm::cl::opt<bool> RustPanics;
@@ -46,6 +47,7 @@ public:
 
   static bool isEntryPoint(llvm::StringRef);
   static bool shouldCheckFunction(llvm::StringRef);
+  static bool summarizeLoops();
 };
 } // namespace smack
 
