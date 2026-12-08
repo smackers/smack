@@ -5,7 +5,7 @@
 
 * [Michael Emmi](http://michael-emmi.github.io)
 * [Zvonimir Rakamaric](http://www.zvonimir.info) ([SOAR Lab](http://soarlab.org), University of Utah)
-* [Shaobo He](http://www.cs.utah.edu/~shaobo) (Baidu USA)
+* [Shaobo He](https://shaobo.one)
 
 ### Contributors
 
