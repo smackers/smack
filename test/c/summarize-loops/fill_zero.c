@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 // @expect verified
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 // Zero goes to elements of any size. The index has its final value after
 // the loop.

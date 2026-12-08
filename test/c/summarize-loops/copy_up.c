@@ -4,7 +4,7 @@
 
 // @flag --unroll=3
 // @expect verified
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 // A copy to a higher address inside the same block reads what it has just
 // written: the first element spreads over the block. The loop stays for this

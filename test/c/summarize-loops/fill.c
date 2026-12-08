@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 // @expect verified
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 // A byte fill of 100 elements is one assignment.
 

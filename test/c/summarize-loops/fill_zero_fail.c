@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 // @expect error
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 void clear(int *a, int n) {
   int i;

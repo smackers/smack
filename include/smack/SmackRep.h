@@ -123,11 +123,9 @@ private:
                         const std::string &params, const std::string &qid,
                         const std::string &value);
   Decl *memcpyProc(std::string type,
-                   unsigned length = std::numeric_limits<unsigned>::max(),
-                   bool loop = false);
+                   unsigned length = std::numeric_limits<unsigned>::max());
   Decl *memsetProc(std::string type,
-                   unsigned length = std::numeric_limits<unsigned>::max(),
-                   bool loop = false);
+                   unsigned length = std::numeric_limits<unsigned>::max());
 
   bool isUnsafeFloatAccess(const llvm::Type *elemTy,
                            const llvm::Type *resultTy);

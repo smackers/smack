@@ -4,7 +4,7 @@
 
 // @flag --unroll=3
 // @expect error
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 void copy(char *to, const char *from, unsigned long n) {
   for (unsigned long i = 0; i < n; i++)

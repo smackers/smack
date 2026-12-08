@@ -4,7 +4,7 @@
 
 // @flag --unroll=3
 // @expect verified
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 // The inner loop of a nest is one assignment per row.
 

@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 // @expect verified
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 // A copy of 100 bytes between two blocks is one assignment.
 

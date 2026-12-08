@@ -353,6 +353,19 @@ const Stmt *SmackRep::alloca(llvm::AllocaInst &i) {
   return Stmt::call(Naming::ALLOC, {size}, {naming->get(i)});
 }
 
+// `M := (lambda $x: ref :: if dst <= $x && $x < dst + len then v else M[$x])`
+// for a memset or memcpy call that --summarize-loops put in place of a loop,
+// where `v` is the value at address `$x`.
+static const Stmt *blockWrite(const Expr *M, const Expr *dst, const Expr *len,
+                              const Expr *x, const Expr *v) {
+  const Expr *inside =
+      Expr::and_(Expr::fn("$sle.ref.bool", dst, x),
+                 Expr::fn("$slt.ref.bool", x, Expr::fn("$add.ref", dst, len)));
+  return Stmt::assign(
+      M, Expr::lambda({{"$x", Naming::PTR_TYPE}},
+                      Expr::ifThenElse(inside, v, Expr::sel(M, x))));
+}
+
 const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
   unsigned length;
   if (auto CI = dyn_cast<ConstantInt>(mci.getLength()))
@@ -363,13 +376,22 @@ const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
   unsigned r1 = regions->idx(mci.getRawDest(), length);
   unsigned r2 = regions->idx(mci.getRawSource(), length);
 
-  const Type *T = regions->get(r1).getType();
-  Decl *P = memcpyProc(T ? type(T) : intType(8), length,
-                       mci.getMetadata(SummarizeLoops::CALL_KIND));
-  auxDecls[P->getName()] = P;
-
   const Value *dst = mci.getRawDest(), *src = mci.getRawSource(),
               *len = mci.getLength();
+
+  if (mci.getMetadata(SummarizeLoops::CALL_KIND)) {
+    const Expr *x = Expr::id("$x");
+    return blockWrite(
+        Expr::id(memReg(r1)), expr(dst),
+        integerToPointer(expr(len), len->getType()->getIntegerBitWidth()), x,
+        Expr::sel(Expr::id(memReg(r2)),
+                  Expr::fn("$add.ref",
+                           Expr::fn("$sub.ref", expr(src), expr(dst)), x)));
+  }
+
+  const Type *T = regions->get(r1).getType();
+  Decl *P = memcpyProc(T ? type(T) : intType(8), length);
+  auxDecls[P->getName()] = P;
 
   return Stmt::call(
       P->getName(),
@@ -388,13 +410,18 @@ const Stmt *SmackRep::memset(const llvm::MemSetInst &msi) {
 
   unsigned r = regions->idx(msi.getRawDest(), length);
 
-  const Type *T = regions->get(r).getType();
-  Decl *P = memsetProc(T ? type(T) : intType(8), length,
-                       msi.getMetadata(SummarizeLoops::CALL_KIND));
-  auxDecls[P->getName()] = P;
-
   const Value *dst = msi.getRawDest(), *val = msi.getValue(),
               *len = msi.getLength();
+
+  if (msi.getMetadata(SummarizeLoops::CALL_KIND))
+    return blockWrite(
+        Expr::id(memReg(r)), expr(dst),
+        integerToPointer(expr(len), len->getType()->getIntegerBitWidth()),
+        Expr::id("$x"), expr(val));
+
+  const Type *T = regions->get(r).getType();
+  Decl *P = memsetProc(T ? type(T) : intType(8), length);
+  auxDecls[P->getName()] = P;
 
   return Stmt::call(
       P->getName(),
@@ -1767,16 +1794,6 @@ void SmackRep::intrinsicSummary(const std::string &fn, const std::string &type,
   auxDecls[fn] = Decl::code(fn, s.str());
 }
 
-// A memcpy or memset after which the map is `map`: under
-// --memory-intrinsic-summaries a function of the map before, and for a call
-// that --summarize-loops put in place of a loop, a lambda.
-static void blockWrite(std::stringstream &s, const std::string &map) {
-  if (SmackOptions::MemoryModelImpls)
-    s << "\n{\n  M.ret := " << map << ";\n}\n";
-  else
-    s << ";\nensures M.ret == " << map << ";\n";
-}
-
 // Offsets inside the scalar-expanded intrinsics must be pointer literals
 // (`3bv64` under --pointer-encoding=bit-vector, `3` otherwise); a bare integer
 // fails Boogie's type check as soon as pointers are bit-vectors.
@@ -1786,7 +1803,7 @@ std::string SmackRep::ptrOffset(unsigned offset) {
   return t.str();
 }
 
-Decl *SmackRep::memcpyProc(std::string type, unsigned length, bool loop) {
+Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
   std::stringstream s;
 
   std::string name = Naming::MEMCPY + "." + type;
@@ -1799,9 +1816,6 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length, bool loop) {
         "warning: memory intrinsic length exceeds threshold (" +
         std::to_string(SmackOptions::MemoryIntrinsicThreshold) +
         "adding quantifiers.");
-  // A call that --summarize-loops put in place of a loop has its own model.
-  if (loop && !no_quantifiers && !readOverCopy())
-    name = name + ".loop";
 
   s << "procedure " << name << "("
     << "M.dst: [ref] " << type << ", "
@@ -1826,19 +1840,17 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length, bool loop) {
     s << "}"
       << "\n";
 
-  } else if (readOverCopy() || loop) {
-    std::string map = "(lambda x: ref :: if $sle.ref.bool(dst,x) && "
-                      "$slt.ref.bool(x,$add.ref(dst,len)) then "
-                      "M.src[$add.ref($sub.ref(src,dst),x)] else M.dst[x])";
-    if (readOverCopy()) {
-      std::string fn = Naming::MEMCPY + ".copy." + type;
-      intrinsicSummary(fn, type,
-                       "D: [ref] " + type + ", S: [ref] " + type +
-                           ", dst: ref, src: ref, len: ref",
-                       "smack.copy.read", "S[$add.ref($sub.ref(src,dst),x)]");
-      map = fn + "(M.dst, M.src, dst, src, len)";
-    }
-    blockWrite(s, map);
+  } else if (readOverCopy()) {
+    std::string fn = Naming::MEMCPY + ".copy." + type;
+    intrinsicSummary(fn, type,
+                     "D: [ref] " + type + ", S: [ref] " + type +
+                         ", dst: ref, src: ref, len: ref",
+                     "smack.copy.read", "S[$add.ref($sub.ref(src,dst),x)]");
+    std::string app = fn + "(M.dst, M.src, dst, src, len)";
+    if (SmackOptions::MemoryModelImpls)
+      s << "\n{\n  M.ret := " << app << ";\n}\n";
+    else
+      s << ";\nensures M.ret == " << app << ";\n";
 
   } else if (SmackOptions::MemoryModelImpls) {
     s << "\n"
@@ -1884,7 +1896,7 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length, bool loop) {
   return Decl::code(name, s.str());
 }
 
-Decl *SmackRep::memsetProc(std::string type, unsigned length, bool loop) {
+Decl *SmackRep::memsetProc(std::string type, unsigned length) {
   std::stringstream s;
 
   std::string name = Naming::MEMSET + "." + type;
@@ -1897,9 +1909,6 @@ Decl *SmackRep::memsetProc(std::string type, unsigned length, bool loop) {
         "warning: memory intrinsic length exceeds threshold (" +
         std::to_string(SmackOptions::MemoryIntrinsicThreshold) +
         "adding quantifiers.");
-  // A call that --summarize-loops put in place of a loop has its own model.
-  if (loop && !no_quantifiers && !readOverCopy())
-    name = name + ".loop";
 
   s << "procedure " << name << "("
     << "M: [ref] " << type << ", "
@@ -1922,18 +1931,17 @@ Decl *SmackRep::memsetProc(std::string type, unsigned length, bool loop) {
     s << "}"
       << "\n";
 
-  } else if (readOverCopy() || loop) {
-    std::string map = "(lambda x: ref :: if $sle.ref.bool(dst,x) && "
-                      "$slt.ref.bool(x,$add.ref(dst,len)) then val else M[x])";
-    if (readOverCopy()) {
-      std::string fn = Naming::MEMSET + ".set." + type;
-      intrinsicSummary(fn, type,
-                       "D: [ref] " + type + ", dst: ref, val: " + intType(8) +
-                           ", len: ref",
-                       "smack.set.read", "val");
-      map = fn + "(M, dst, val, len)";
-    }
-    blockWrite(s, map);
+  } else if (readOverCopy()) {
+    std::string fn = Naming::MEMSET + ".set." + type;
+    intrinsicSummary(fn, type,
+                     "D: [ref] " + type + ", dst: ref, val: " + intType(8) +
+                         ", len: ref",
+                     "smack.set.read", "val");
+    std::string app = fn + "(M, dst, val, len)";
+    if (SmackOptions::MemoryModelImpls)
+      s << "\n{\n  M.ret := " << app << ";\n}\n";
+    else
+      s << ";\nensures M.ret == " << app << ";\n";
 
   } else if (SmackOptions::MemoryModelImpls) {
     s << "\n"

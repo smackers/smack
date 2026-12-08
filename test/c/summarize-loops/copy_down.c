@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 // @expect verified
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 // A copy to a lower address inside the same block reads every element before
 // the loop writes it, so it is one assignment as well.

@@ -4,7 +4,7 @@
 
 // @flag --unroll=3
 // @expect verified
-// @checkbpl awk '/[$]memset/ { found=1 } END { exit found }'
+// @checkbpl awk '/:= [(]lambda/ { found=1 } END { exit found }'
 
 // A value other than zero in elements wider than a byte is not a memset:
 // the loop stays.

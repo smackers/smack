@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 // @expect error
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 // The last element of the fill is only reached after 100 iterations.
 

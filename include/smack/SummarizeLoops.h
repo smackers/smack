@@ -14,9 +14,9 @@ namespace smack {
 //   for (i = 0; i < n; i++) p[i] = c;      a fill: one memset
 //   for (i = 0; i < n; i++) p[i] = q[i];   a copy: one memcpy
 //
-// SmackRep models each of these calls, which carry the metadata CALL_KIND, as
-// one lambda assignment. The memset and memcpy calls of the program itself
-// keep their usual model.
+// SmackRep translates each of these calls, which carry the metadata CALL_KIND,
+// to one lambda assignment to the memory map, written in place. The memset and
+// memcpy calls of the program itself keep their usual model.
 //
 // A loop qualifies when its blocks form a single path from the header to the
 // latch, it has one exit and no calls, and LLVM can tell how often it runs. A

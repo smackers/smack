@@ -4,7 +4,7 @@
 
 // @flag --unroll=3
 // @expect error
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 
 #define ROWS 2
 #define COLS 100

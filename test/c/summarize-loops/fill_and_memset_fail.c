@@ -4,7 +4,7 @@
 #include <string.h>
 
 // @expect error
-// @checkbpl grep -q '(lambda x: ref'
+// @checkbpl grep -q ':= (lambda'
 // @checkbpl grep -q 'smack.memset.write'
 
 // The loop is one lambda assignment. The memset that the program calls keeps
