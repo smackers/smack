@@ -268,7 +268,7 @@ void Regions::visitMemSetInst(MemSetInst &I) {
   unsigned length;
 
   if (auto CI = dyn_cast<ConstantInt>(I.getLength()))
-    length = CI->getZExtValue();
+    length = CI->getLimitedValue(std::numeric_limits<unsigned>::max());
   else
     length = std::numeric_limits<unsigned>::max();
 
@@ -279,7 +279,7 @@ void Regions::visitMemTransferInst(MemTransferInst &I) {
   unsigned length;
 
   if (auto CI = dyn_cast<ConstantInt>(I.getLength()))
-    length = CI->getZExtValue();
+    length = CI->getLimitedValue(std::numeric_limits<unsigned>::max());
   else
     length = std::numeric_limits<unsigned>::max();
 
