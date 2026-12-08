@@ -163,7 +163,7 @@ Devirtualize::findInCache (const CallBase *CS,
     if (CS->getCalledOperand()->stripPointerCastsAndAliases()->getType() != PT)
       continue;
 
-    FunctionType* FT = dyn_cast<FunctionType>(PT->getElementType());
+    FunctionType* FT = dyn_cast<FunctionType>(PT->getPointerElementType());
     assert(FT);
     if (FT->isVarArg() && !checkArgs(CS, bounceFunc))
       continue;
@@ -446,8 +446,13 @@ void
 Devirtualize::processCallSite (CallBase *CS) {
   //
   // First, determine if this is a direct call.  If so, then just ignore it.
+  // A call is direct only if its callee strips to a function.
+  // isIndirectCall() is not enough: it is false for every constant callee,
+  // and inlining can put a null or undef function pointer argument in the
+  // callee position.
   //
-  if (!CS->isIndirectCall())
+  if (CS->isInlineAsm() ||
+      isa<Function>(CS->getCalledOperand()->stripPointerCastsAndAliases()))
     return;
 
   //

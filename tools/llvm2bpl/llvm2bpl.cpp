@@ -34,16 +34,19 @@
 #include "smack/ExtractContracts.h"
 #include "smack/InitializePasses.h"
 #include "smack/IntegerOverflowChecker.h"
+#include "smack/LoopBoundWarnings.h"
+#include "smack/LowerVarArgs.h"
 #include "smack/MemorySafetyChecker.h"
 #include "smack/Naming.h"
 #include "smack/NormalizeLoops.h"
 #include "smack/RemoveDeadDefs.h"
-#include "smack/RewriteBitwiseOps.h"
 #include "smack/RustFixes.h"
 #include "smack/SimplifyLibCalls.h"
+#include "smack/SmackFunctionInliner.h"
 #include "smack/SmackModuleGenerator.h"
 #include "smack/SmackOptions.h"
 #include "smack/SplitAggregateValue.h"
+#include "smack/SummarizeLoops.h"
 #include "smack/VerifierCodeMetadata.h"
 #include "utils/Devirt.h"
 #include "utils/InitializePasses.h"
@@ -181,6 +184,17 @@ int main(int argc, char **argv) {
     pass_manager.add(new smack::RemoveDeadDefs());
   }
 
+  // Before anything looks at the bodies: this clones variadic callees, and
+  // everything downstream should see the clones rather than the originals.
+  if (smack::SmackOptions::LowerVarArgs) {
+    pass_manager.add(new smack::LowerVarArgs());
+  }
+
+  // Not under modular verification: every procedure is checked on its own
+  // there, and a contract inlined into a caller would constrain the caller.
+  if (!Modular) {
+    pass_manager.add(new smack::SmackFunctionInliner());
+  }
   pass_manager.add(llvm::createPromoteMemoryToRegisterPass());
   pass_manager.add(seadsa::createRemovePtrToIntPass());
   pass_manager.add(llvm::createLowerSwitchPass());
@@ -189,12 +203,22 @@ int main(int argc, char **argv) {
   // pass_manager.add(llvm::createInternalizePass());
   pass_manager.add(llvm::createPromoteMemoryToRegisterPass());
 
+  // Before the unrolling: a loop that becomes one assignment needs none.
+  if (smack::SmackOptions::summarizeLoops())
+    pass_manager.add(new smack::SummarizeLoops());
+
   if (StaticUnroll) {
     pass_manager.add(llvm::createLoopSimplifyPass());
     pass_manager.add(llvm::createLoopRotatePass());
     // pass_manager.add(llvm::createIndVarSimplifyPass());
     pass_manager.add(llvm::createLoopUnrollPass(32767));
   }
+
+  // Report loops here rather than later in the pipeline: after StaticUnroll,
+  // so that fully unrolled loops are correctly not reported, but before
+  // NormalizeLoops, which rewrites conditional latches and in doing so orphans
+  // the `llvm.loop` metadata that carries each loop's source range.
+  pass_manager.add(new smack::LoopBoundWarnings());
 
   // pass_manager.add(new llvm::StructRet());
   pass_manager.add(new smack::NormalizeLoops());
@@ -220,12 +244,6 @@ int main(int argc, char **argv) {
   }
 
   pass_manager.add(new smack::IntegerOverflowChecker());
-
-  if (smack::SmackOptions::RewriteBitwiseOps &&
-      !(smack::SmackOptions::BitPrecise ||
-        smack::SmackOptions::BitPrecisePointers)) {
-    pass_manager.add(new smack::RewriteBitwiseOps());
-  }
 
   if (smack::SmackOptions::AddTiming) {
     Triple ModuleTriple(module->getTargetTriple());

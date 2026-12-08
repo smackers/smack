@@ -4,6 +4,12 @@
 #ifndef SMACKREP_H
 #define SMACKREP_H
 
+// LLVM 14's SmallVector.h, which SmallString.h includes, uses uint64_t
+// without including <cstdint>; libstdc++ 13 and later no longer provide it
+// through other headers. This block must stay ahead of the LLVM includes.
+#include <cstdint>
+
+#include "llvm/ADT/Optional.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/GetElementPtrTypeIterator.h"
@@ -14,6 +20,7 @@
 #include <list>
 #include <map>
 #include <sstream>
+#include <vector>
 
 namespace smack {
 
@@ -106,9 +113,15 @@ private:
   std::string pointerType();
   std::string intType(unsigned width);
   std::string vectorType(int n, llvm::Type *T);
+  std::string aggregateType(const llvm::Type *T);
+  const Expr *aggregateValue(const llvm::Type *T,
+                             std::list<const llvm::Value *> elements);
 
   unsigned numElements(const llvm::Constant *v);
 
+  void intrinsicSummary(const std::string &fn, const std::string &type,
+                        const std::string &params, const std::string &qid,
+                        const std::string &value);
   Decl *memcpyProc(std::string type,
                    unsigned length = std::numeric_limits<unsigned>::max());
   Decl *memsetProc(std::string type,
@@ -120,6 +133,7 @@ private:
                         std::list<const Attr *> &);
 
 public:
+  std::string ptrOffset(unsigned offset);
   const Expr *pointerLit(unsigned v) {
     return pointerLit((unsigned long long)v);
   }
@@ -133,6 +147,9 @@ public:
 
   std::string type(const llvm::Type *t);
   std::string type(const llvm::Value *v);
+  // The constructor and the field names of the datatype of an aggregate value
+  std::string aggregateConstructor(const llvm::Type *T);
+  static std::string aggregateField(unsigned idx);
 
   const Expr *lit(const llvm::Value *v, bool isUnsigned = false,
                   bool isUnsignedInst = false);
@@ -151,6 +168,9 @@ public:
   const Expr *cast(const llvm::ConstantExpr *CE);
 
   bool isBitwiseOp(llvm::Instruction *I);
+  // A statement for the instruction when --rewrite-bitwise-ops models it
+  llvm::Optional<const Stmt *> bitwiseCall(const llvm::BinaryOperator *BO);
+  llvm::Optional<const Stmt *> shift(const llvm::BinaryOperator *BO);
   bool isFpArithOp(llvm::Instruction *I);
 
   const Expr *bop(const llvm::BinaryOperator *BO);
@@ -169,9 +189,28 @@ public:
   const Stmt *call(llvm::Function *f, const llvm::User &u);
   std::string code(llvm::CallInst &ci);
 
+  // A store of __SMACK_static_init (--zero-init-lambdas): the bytes
+  // [begin, end) of `global` that it initializes in memory region `region`.
+  struct InitStore {
+    const llvm::GlobalVariable *global;
+    unsigned region;
+    unsigned long long begin, end;
+    bool zero;    // writes the zero that a fill of the region writes
+    bool partial; // writes the first address of its bytes only
+  };
+
+  // A run of zeros that a fill writes (--zero-init-lambdas): `length` bytes
+  // of `global` from byte `offset` on.
+  struct ZeroRun {
+    const llvm::GlobalVariable *global;
+    unsigned long long offset, length;
+  };
+
   const Stmt *alloca(llvm::AllocaInst &i);
   const Stmt *memcpy(const llvm::MemCpyInst &msi);
   const Stmt *memset(const llvm::MemSetInst &msi);
+  bool initStore(const llvm::StoreInst &si, InitStore &S);
+  const Stmt *zeroFill(unsigned R, const std::vector<ZeroRun> &runs);
   const Expr *load(const llvm::Value *P);
   const Stmt *store(const llvm::Value *P, const llvm::Value *V);
   const Stmt *store(const llvm::Value *P, const Expr *V);
@@ -201,7 +240,8 @@ public:
   const Stmt *inverseFPCastAssume(const llvm::StoreInst *si);
 
   // used in SmackModuleGenerator
-  std::list<Decl *> globalDecl(const llvm::GlobalValue *g);
+  std::list<Decl *> globalDecl(const llvm::GlobalValue *g,
+                               bool allocate = true);
   void addInitFunc(const llvm::Function *f);
   Decl *getInitFuncs();
   const Expr *declareIsExternal(const Expr *e);

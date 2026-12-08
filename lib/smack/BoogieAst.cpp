@@ -20,6 +20,10 @@ const Expr *Expr::forall(std::list<Binding> vars, const Expr *e) {
   return new QuantExpr(QuantExpr::Forall, vars, e);
 }
 
+const Expr *Expr::lambda(std::list<Binding> vars, const Expr *e) {
+  return new QuantExpr(QuantExpr::Lambda, vars, e);
+}
+
 const Expr *Expr::and_(const Expr *l, const Expr *r) {
   return new BinExpr(BinExpr::And, l, r);
 }
@@ -65,6 +69,10 @@ const Expr *Expr::fn(std::string f, const Expr *x, const Expr *y,
 }
 
 const Expr *Expr::id(std::string s) { return new VarExpr(s); }
+
+const Expr *Expr::field(const Expr *b, std::string f) {
+  return new FieldExpr(b, f);
+}
 
 const Expr *Expr::impl(const Expr *l, const Expr *r) {
   return new BinExpr(BinExpr::Imp, l, r);
@@ -425,6 +433,8 @@ void FunExpr::print(std::ostream &os) const {
   print_seq<const Expr *>(os, args, "(", ", ", ")");
 }
 
+void FieldExpr::print(std::ostream &os) const { os << base << "->" << field; }
+
 void BoolLit::print(std::ostream &os) const { os << (val ? "true" : "false"); }
 
 void RModeLit::print(std::ostream &os) const {
@@ -472,6 +482,9 @@ void QuantExpr::print(std::ostream &os) const {
     break;
   case Exists:
     os << "exists ";
+    break;
+  case Lambda:
+    os << "lambda ";
     break;
   }
   print_seq<Binding>(os, vars, ", ");

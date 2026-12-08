@@ -33,11 +33,6 @@
  *
  */
 
-void *__builtinx_va_arg(char *x) {
-  __SMACK_code("assume false;");
-  return 0;
-}
-
 long __builtinx_expect(long exp, long c) { return exp; }
 
 void __VERIFIER_assume(int x) {
@@ -53,1356 +48,6 @@ void __VERIFIER_assert(int x) {
 #endif
 }
 #endif
-
-int __SMACK_and32(int a, int b) {
-  int c = 0;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 2147483647) {
-      c += 1;
-    }
-  }
-  a = a % 2147483648;
-  a += a;
-  b = b % 2147483648;
-  b += b;
-
-  return c;
-}
-
-long __SMACK_and64(long a, long b) { return (long)__SMACK_and32(a, b); }
-
-short __SMACK_and16(short a, short b) {
-  short c = 0;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 32767) {
-      c += 1;
-    }
-  }
-  a = a % 32768;
-  a += a;
-  b = b % 32768;
-  b += b;
-
-  return c;
-}
-
-char __SMACK_and8(char a, char b) {
-  char c = 0;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 127) {
-      c += 1;
-    }
-  }
-  a = a % 128;
-  a += a;
-  b = b % 128;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 127) {
-      c += 1;
-    }
-  }
-  a = a % 128;
-  a += a;
-  b = b % 128;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 127) {
-      c += 1;
-    }
-  }
-  a = a % 128;
-  a += a;
-  b = b % 128;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 127) {
-      c += 1;
-    }
-  }
-  a = a % 128;
-  a += a;
-  b = b % 128;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 127) {
-      c += 1;
-    }
-  }
-  a = a % 128;
-  a += a;
-  b = b % 128;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 127) {
-      c += 1;
-    }
-  }
-  a = a % 128;
-  a += a;
-  b = b % 128;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 127) {
-      c += 1;
-    }
-  }
-  a = a % 128;
-  a += a;
-  b = b % 128;
-  b += b;
-
-  c += c;
-  if (a < 0) {
-    if (b < 0 || b > 127) {
-      c += 1;
-    }
-  }
-  a = a % 128;
-  a += a;
-  b = b % 128;
-  b += b;
-
-  return c;
-}
-
-int __SMACK_or32(int a, int b) {
-  int c = 0;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  c += c;
-  if (a < 0) {
-    c += 1;
-  } else if (b < 0) {
-    c += 1;
-  }
-  a += a;
-  a = a % 2147483648;
-  b += b;
-  b = b % 2147483648;
-
-  return c;
-}
-
-long __SMACK_or64(long a, long b) { return (long)__SMACK_or32(a, b); }
-short __SMACK_or16(short a, short b) { return (short)__SMACK_or32(a, b); }
-char __SMACK_or8(char a, char b) { return (char)__SMACK_or32(a, b); }
 
 void __SMACK_check_overflow(int flag) {
   __SMACK_dummy(flag);
@@ -1648,13 +293,25 @@ void __SMACK_decls(void) {
   D("function $base(ref) returns (ref);");
   D("var $allocatedCounter: int;\n");
 
+  // A request of size zero is a real allocation. We adopt the SV-COMP rule
+  // (sv-comp.sosy-lab.org, rules.php, "Definitions": "We assume that the
+  // functions malloc and alloca always return a valid pointer, i.e., the
+  // memory allocation never fails"), which conforms to the C standard: C11
+  // (ISO/IEC 9899:2011, N1570) 7.22.3 paragraph 1 leaves malloc(0)
+  // implementation-defined, "either a null pointer is returned, or the
+  // behavior is as if the size were some nonzero value, except that the
+  // returned pointer shall not be used to access an object", and the rule
+  // selects the second behavior. So every $$alloc below reserves address
+  // space for a size-zero request as if the size were one (the pointer is
+  // nonzero and distinct from every other object), records size zero (any
+  // access is an invalid dereference), and the block is freed and tracked
+  // like any other; before this the default model left the result
+  // unassigned, i.e. an arbitrary pointer.
   D("procedure $malloc(n: ref) returns (p: ref)\n"
     "modifies $allocatedCounter;\n"
     "{\n"
     "  call corral_atomic_begin();\n"
-    "  if ($ne.ref.bool(n, $0.ref)) {\n"
-    "    $allocatedCounter := $allocatedCounter + 1;\n"
-    "  }\n"
+    "  $allocatedCounter := $allocatedCounter + 1;\n"
     "  call p := $$alloc(n);\n"
     "  call corral_atomic_end();\n"
     "}\n");
@@ -1669,9 +326,10 @@ void __SMACK_decls(void) {
   D("procedure $galloc(base_addr: ref, size: ref)\n"
     "{\n"
     "  assume $Size(base_addr) == size;\n"
-    "  assume (forall addr: ref :: {$base(addr)} $sle.ref.bool(base_addr, "
-    "addr) && $slt.ref.bool(addr, $add.ref(base_addr, size)) ==> $base(addr) "
-    "== base_addr);\n"
+    "  assume $base(base_addr) == base_addr;\n"
+    "  assume (forall addr: ref :: {:qid \"smack.galloc.base\"} {$base(addr)} "
+    "$sle.ref.bool(base_addr, addr) && $slt.ref.bool(addr, $add.ref(base_addr, "
+    "size)) ==> $base(addr) == base_addr);\n"
     "  $Alloc[base_addr] := true;\n"
     "}\n");
 
@@ -1679,17 +337,18 @@ void __SMACK_decls(void) {
     "modifies $Alloc, $CurrAddr;\n"
     "{\n"
     "  assume $sle.ref.bool($0.ref, n);\n"
-    "  if ($slt.ref.bool($0.ref, n)) {\n"
-    "    p := $CurrAddr;\n"
-    "    havoc $CurrAddr;\n"
-    "    assume $sge.ref.bool($sub.ref($CurrAddr, n), p);\n"
-    "    assume $sgt.ref.bool($CurrAddr, $0.ref) && $slt.ref.bool($CurrAddr, "
+    "  p := $CurrAddr;\n"
+    "  havoc $CurrAddr;\n"
+    "  assume $sge.ref.bool($sub.ref($CurrAddr, n), p);\n"
+    "  assume $sgt.ref.bool($CurrAddr, p);\n"
+    "  assume $sgt.ref.bool($CurrAddr, $0.ref) && $slt.ref.bool($CurrAddr, "
     "$MALLOC_TOP);\n"
-    "    assume $Size(p) == n;\n"
-    "    assume (forall q: ref :: {$base(q)} $sle.ref.bool(p, q) && "
-    "$slt.ref.bool(q, $add.ref(p, n)) ==> $base(q) == p);\n"
-    "    $Alloc[p] := true;\n"
-    "  }\n"
+    "  assume $Size(p) == n;\n"
+    "  assume $base(p) == p;\n"
+    "  assume (forall q: ref :: {:qid \"smack.alloc.base\"} {$base(q)} "
+    "$sle.ref.bool(p, q) && $slt.ref.bool(q, $add.ref(p, n)) ==> $base(q) == "
+    "p);\n"
+    "  $Alloc[p] := true;\n"
     "}\n");
 
   D("procedure $free(p: ref)\n"
@@ -1715,40 +374,47 @@ void __SMACK_decls(void) {
   D("procedure $galloc(base_addr: ref, size: ref);\n"
     "modifies $Alloc, $Size;\n"
     "ensures $Size[base_addr] == size;\n"
-    "ensures (forall addr: ref :: {$base(addr)} $sle.ref.bool(base_addr, addr) "
-    "&& $slt.ref.bool(addr, $add.ref(base_addr, size)) ==> $base(addr) == "
-    "base_addr);\n"
+    "ensures $base(base_addr) == base_addr;\n"
+    "ensures (forall addr: ref :: {:qid \"smack.galloc.base\"} {$base(addr)} "
+    "$sle.ref.bool(base_addr, addr) && $slt.ref.bool(addr, $add.ref(base_addr, "
+    "size)) ==> $base(addr) == base_addr);\n"
     "ensures $Alloc[base_addr];\n"
-    "ensures (forall q: ref :: {$Size[q]} q != base_addr ==> $Size[q] == "
-    "old($Size[q]));\n"
-    "ensures (forall q: ref :: {$Alloc[q]} q != base_addr ==> $Alloc[q] == "
-    "old($Alloc[q]));\n");
+    "ensures (forall q: ref :: {:qid \"smack.galloc.frame.size\"} {$Size[q]} "
+    "q != base_addr ==> $Size[q] == old($Size[q]));\n"
+    "ensures (forall q: ref :: {:qid \"smack.galloc.frame.alloc\"} {$Alloc[q]} "
+    "q != base_addr ==> $Alloc[q] == old($Alloc[q]));\n");
 
   D("procedure {:inline 1} $$alloc(n: ref) returns (p: ref);\n"
     "modifies $Alloc, $Size;\n"
     "ensures $sle.ref.bool($0.ref, n);\n"
-    "ensures $slt.ref.bool($0.ref, n) ==> $slt.ref.bool($0.ref, p) && "
-    "$slt.ref.bool(p, $sub.ref($MALLOC_TOP, n));\n"
-    "ensures $eq.ref.bool(n, $0.ref) ==> p == $0.ref;\n"
+    "ensures $slt.ref.bool($0.ref, p) && $slt.ref.bool(p, "
+    "$sub.ref($MALLOC_TOP, n));\n"
     "ensures !old($Alloc[p]);\n"
-    "ensures (forall q: ref :: old($Alloc[q]) ==> ($slt.ref.bool($add.ref(p, "
-    "n), q) || $slt.ref.bool($add.ref(q, $Size[q]), p)));\n"
+    "ensures (forall q: ref :: {:qid \"smack.alloc.disjoint\"} old($Alloc[q]) "
+    "==> ($slt.ref.bool($add.ref(p, n), q) || $slt.ref.bool($add.ref(q, "
+    "$Size[q]), p)));\n"
     "ensures $Alloc[p];\n"
     "ensures $Size[p] == n;\n"
-    "ensures (forall q: ref :: {$Size[q]} q != p ==> $Size[q] == "
-    "old($Size[q]));\n"
-    "ensures (forall q: ref :: {$Alloc[q]} q != p ==> $Alloc[q] == "
-    "old($Alloc[q]));\n"
-    "ensures (forall q: ref :: {$base(q)} $sle.ref.bool(p, q) && "
-    "$slt.ref.bool(q, $add.ref(p, n)) ==> $base(q) == p);\n");
+    "ensures $base(p) == p;\n"
+    "ensures (forall q: ref :: {:qid \"smack.alloc.frame.size\"} {$Size[q]} q "
+    "!= p ==> $Size[q] == old($Size[q]));\n"
+    "ensures (forall q: ref :: {:qid \"smack.alloc.frame.alloc\"} {$Alloc[q]} "
+    "q != p ==> $Alloc[q] == old($Alloc[q]));\n"
+    "ensures (forall q: ref :: {:qid \"smack.alloc.base\"} {$base(q)} "
+    "$sle.ref.bool(p, q) && $slt.ref.bool(q, $add.ref(p, n)) ==> $base(q) == "
+    "p);\n");
 
   D("procedure $free(p: ref);\n"
     "modifies $Alloc, $allocatedCounter;\n"
     "requires $eq.ref.bool(p, $0.ref) || ($slt.ref.bool($0.ref, p) && "
     "$eq.ref.bool($base(p), p) && $Alloc[p]);\n"
     "ensures $ne.ref.bool(p, $0.ref) ==> !$Alloc[p];\n"
-    "ensures $ne.ref.bool(p, $0.ref) ==> (forall q: ref :: {$Alloc[q]} q != p "
-    "==> $Alloc[q] == old($Alloc[q]));\n"
+    "ensures $ne.ref.bool(p, $0.ref) ==> (forall q: ref :: "
+    "{:qid \"smack.free.frame.alloc\"} {$Alloc[q]} q != p ==> $Alloc[q] == "
+    "old($Alloc[q]));\n"
+    "ensures $eq.ref.bool(p, $0.ref) ==> (forall q: ref :: "
+    "{:qid \"smack.free.null.frame.alloc\"} {$Alloc[q]} $Alloc[q] == "
+    "old($Alloc[q]));\n"
     "ensures $ne.ref.bool(p, $0.ref) ==> $allocatedCounter == "
     "old($allocatedCounter) - 1;\n"
     "ensures $eq.ref.bool(p, $0.ref) ==> $allocatedCounter == "
@@ -1764,38 +430,42 @@ void __SMACK_decls(void) {
   D("procedure $galloc(base_addr: ref, size: ref);\n"
     "modifies $Alloc;\n"
     "ensures $Size(base_addr) == size;\n"
-    "ensures (forall addr: ref :: {$base(addr)} $sle.ref.bool(base_addr, addr) "
-    "&& $slt.ref.bool(addr, $add.ref(base_addr, size)) ==> $base(addr) == "
-    "base_addr);\n"
+    "ensures $base(base_addr) == base_addr;\n"
+    "ensures (forall addr: ref :: {:qid \"smack.galloc.base\"} {$base(addr)} "
+    "$sle.ref.bool(base_addr, addr) && $slt.ref.bool(addr, $add.ref(base_addr, "
+    "size)) ==> $base(addr) == base_addr);\n"
     "ensures $Alloc[base_addr];\n"
-    "ensures (forall q: ref :: {$Alloc[q]} q != base_addr ==> $Alloc[q] == "
-    "old($Alloc[q]));\n");
+    "ensures (forall q: ref :: {:qid \"smack.galloc.frame.alloc\"} {$Alloc[q]} "
+    "q != base_addr ==> $Alloc[q] == old($Alloc[q]));\n");
 
   D("procedure {:inline 1} $$alloc(n: ref) returns (p: ref);\n"
     "modifies $Alloc, $CurrAddr;\n"
     "ensures $sle.ref.bool($0.ref, n);\n"
-    "ensures $slt.ref.bool($0.ref, n) ==> $sge.ref.bool($sub.ref($CurrAddr, "
-    "n), old($CurrAddr)) && p == old($CurrAddr);\n"
+    "ensures $sge.ref.bool($sub.ref($CurrAddr, n), old($CurrAddr));\n"
+    "ensures $sgt.ref.bool($CurrAddr, old($CurrAddr));\n"
+    "ensures p == old($CurrAddr);\n"
     "ensures $sgt.ref.bool($CurrAddr, $0.ref) && $slt.ref.bool($CurrAddr, "
     "$MALLOC_TOP);\n"
-    "ensures $slt.ref.bool($0.ref, n) ==> $Size(p) == n;\n"
-    "ensures $slt.ref.bool($0.ref, n) ==> (forall q: ref :: {$base(q)} "
+    "ensures $Size(p) == n;\n"
+    "ensures $base(p) == p;\n"
+    "ensures (forall q: ref :: {:qid \"smack.alloc.base\"} {$base(q)} "
     "$sle.ref.bool(p, q) && $slt.ref.bool(q, $add.ref(p, n)) ==> $base(q) == "
     "p);\n"
-    "ensures $slt.ref.bool($0.ref, n) ==> $Alloc[p];\n"
-    "ensures $eq.ref.bool(n, $0.ref) ==> old($CurrAddr) == $CurrAddr && p == "
-    "$0.ref;\n"
-    "ensures $eq.ref.bool(n, $0.ref)==> $Alloc[p] == old($Alloc)[p];\n"
-    "ensures (forall q: ref :: {$Alloc[q]} q != p ==> $Alloc[q] == "
-    "old($Alloc[q]));\n");
+    "ensures $Alloc[p];\n"
+    "ensures (forall q: ref :: {:qid \"smack.alloc.frame.alloc\"} {$Alloc[q]} "
+    "q != p ==> $Alloc[q] == old($Alloc[q]));\n");
 
   D("procedure $free(p: ref);\n"
     "modifies $Alloc, $allocatedCounter;\n"
     "requires $eq.ref.bool(p, $0.ref) || ($slt.ref.bool($0.ref, p) && "
     "$eq.ref.bool($base(p), p) && $Alloc[p]);\n"
     "ensures $ne.ref.bool(p, $0.ref) ==> !$Alloc[p];\n"
-    "ensures $ne.ref.bool(p, $0.ref) ==> (forall q: ref :: {$Alloc[q]} q != p "
-    "==> $Alloc[q] == old($Alloc[q]));\n"
+    "ensures $ne.ref.bool(p, $0.ref) ==> (forall q: ref :: "
+    "{:qid \"smack.free.frame.alloc\"} {$Alloc[q]} q != p ==> $Alloc[q] == "
+    "old($Alloc[q]));\n"
+    "ensures $eq.ref.bool(p, $0.ref) ==> (forall q: ref :: "
+    "{:qid \"smack.free.null.frame.alloc\"} {$Alloc[q]} $Alloc[q] == "
+    "old($Alloc[q]));\n"
     "ensures $ne.ref.bool(p, $0.ref) ==> $allocatedCounter == "
     "old($allocatedCounter) - 1;\n"
     "ensures $eq.ref.bool(p, $0.ref) ==> $allocatedCounter == "
@@ -1813,17 +483,17 @@ void __SMACK_decls(void) {
 #if MEMORY_MODEL_NO_REUSE_IMPLS
   D("var $CurrAddr:ref;\n");
 
+  // Size zero: see the memory-safety $malloc above.
   D("procedure {:inline 1} $$alloc(n: ref) returns (p: ref)\n"
     "modifies $CurrAddr;\n"
     "{\n"
     "  assume $sge.ref.bool(n, $0.ref);\n"
-    "  if ($sgt.ref.bool(n, $0.ref)) {\n"
-    "    p := $CurrAddr;\n"
-    "    havoc $CurrAddr;\n"
-    "    assume $sge.ref.bool($sub.ref($CurrAddr, n), p);\n"
-    "    assume $sgt.ref.bool($CurrAddr, $0.ref) && $slt.ref.bool($CurrAddr, "
+    "  p := $CurrAddr;\n"
+    "  havoc $CurrAddr;\n"
+    "  assume $sge.ref.bool($sub.ref($CurrAddr, n), p);\n"
+    "  assume $sgt.ref.bool($CurrAddr, p);\n"
+    "  assume $sgt.ref.bool($CurrAddr, $0.ref) && $slt.ref.bool($CurrAddr, "
     "$MALLOC_TOP);\n"
-    "  }\n"
     "}\n");
 
   D("procedure $free(p: ref);\n");
@@ -1835,24 +505,24 @@ void __SMACK_decls(void) {
   D("procedure {:inline 1} $$alloc(n: ref) returns (p: ref);\n"
     "modifies $Alloc, $Size;\n"
     "ensures $sle.ref.bool($0.ref, n);\n"
-    "ensures $slt.ref.bool($0.ref, n) ==> $slt.ref.bool($0.ref, p) && "
-    "$slt.ref.bool(p, $sub.ref($MALLOC_TOP, n));\n"
-    "ensures $eq.ref.bool(n, $0.ref) ==> p == $0.ref;\n"
+    "ensures $slt.ref.bool($0.ref, p) && $slt.ref.bool(p, "
+    "$sub.ref($MALLOC_TOP, n));\n"
     "ensures !old($Alloc[p]);\n"
-    "ensures (forall q: ref :: old($Alloc[q]) ==> ($slt.ref.bool($add.ref(p, "
-    "n), q) || $slt.ref.bool($add.ref(q, $Size[q]), p)));\n"
+    "ensures (forall q: ref :: {:qid \"smack.alloc.disjoint\"} old($Alloc[q]) "
+    "==> ($slt.ref.bool($add.ref(p, n), q) || $slt.ref.bool($add.ref(q, "
+    "$Size[q]), p)));\n"
     "ensures $Alloc[p];\n"
     "ensures $Size[p] == n;\n"
-    "ensures (forall q: ref :: {$Size[q]} q != p ==> $Size[q] == "
-    "old($Size[q]));\n"
-    "ensures (forall q: ref :: {$Alloc[q]} q != p ==> $Alloc[q] == "
-    "old($Alloc[q]));\n");
+    "ensures (forall q: ref :: {:qid \"smack.alloc.frame.size\"} {$Size[q]} q "
+    "!= p ==> $Size[q] == old($Size[q]));\n"
+    "ensures (forall q: ref :: {:qid \"smack.alloc.frame.alloc\"} {$Alloc[q]} "
+    "q != p ==> $Alloc[q] == old($Alloc[q]));\n");
 
   D("procedure $free(p: ref);\n"
     "modifies $Alloc;\n"
     "ensures !$Alloc[p];\n"
-    "ensures (forall q: ref :: {$Alloc[q]} q != p ==> $Alloc[q] == "
-    "old($Alloc[q]));\n");
+    "ensures (forall q: ref :: {:qid \"smack.free.frame.alloc\"} {$Alloc[q]} "
+    "q != p ==> $Alloc[q] == old($Alloc[q]));\n");
 
 #else // NO_REUSE does not reuse previously-allocated addresses
   D("var $CurrAddr:ref;\n");
@@ -1860,12 +530,11 @@ void __SMACK_decls(void) {
   D("procedure {:inline 1} $$alloc(n: ref) returns (p: ref);\n"
     "modifies $CurrAddr;\n"
     "ensures $sle.ref.bool($0.ref, n);\n"
-    "ensures $slt.ref.bool($0.ref, n) ==> $sge.ref.bool($sub.ref($CurrAddr, "
-    "n), old($CurrAddr)) && p == old($CurrAddr);\n"
+    "ensures $sge.ref.bool($sub.ref($CurrAddr, n), old($CurrAddr));\n"
+    "ensures $sgt.ref.bool($CurrAddr, old($CurrAddr));\n"
+    "ensures p == old($CurrAddr);\n"
     "ensures $sgt.ref.bool($CurrAddr, $0.ref) && $slt.ref.bool($CurrAddr, "
-    "$MALLOC_TOP);\n"
-    "ensures $eq.ref.bool(n, $0.ref) ==> old($CurrAddr) == $CurrAddr && p == "
-    "$0.ref;\n");
+    "$MALLOC_TOP);\n");
 
   D("procedure $free(p: ref);\n");
 #endif

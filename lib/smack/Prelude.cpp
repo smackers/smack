@@ -3,6 +3,7 @@
 #include "smack/Regions.h"
 #include "smack/SmackOptions.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Casting.h"
 
 #include <functional>
@@ -248,22 +249,6 @@ FuncDecl *Prelude::unsafeStore(Binding elemBinding, const Expr *body,
       getMapTypeName(bytes ? getBvTypeName(8) : getIntTypeName(8)), body);
 }
 
-// declare extractvalue functions
-// e.g., function $extractvalue.float(p: ref, i: int) returns (float);
-FuncDecl *extractValue(std::string resType) {
-  std::list<Binding> args = makePtrVars(1);
-  args.emplace_back(Binding{"i", "int"});
-  return uninterpretedOp("$extractvalue", {resType}, args, resType);
-}
-
-// declare extractvalue functions for integers
-// e.g., function $extractvalue.bv256(p: ref, i: int) returns (bv256);
-FuncDecl *extractValue(unsigned width) {
-  std::string resType =
-      SmackOptions::BitPrecise ? getBvTypeName(width) : getIntTypeName(width);
-  return extractValue(resType);
-}
-
 void printFuncs(FuncsT funcs, std::stringstream &s) {
   for (auto &f : funcs)
     if (f)
@@ -308,7 +293,13 @@ struct IntOpGen::IntArithOp : public IntOp {
       // i2) }
       return inlinedOp(name, {type}, makeIntVars(arity, type), type,
                        ((IntOp::exprT)iop->func)(size));
-    else
+    else if (auto pop = dyn_cast<PartialInlinedOp>(intOp)) {
+      // inlined where the generator has a body for the width, uninterpreted
+      // elsewhere
+      if (auto body = pop->func(size))
+        return inlinedOp(name, {type}, makeIntVars(arity, type), type, *body);
+      return uninterpretedOp(name, {type}, makeIntVars(arity, type), type);
+    } else
       // uninterpreted int functions
       // e.g.: function $not.i1(i1: i1) returns (i1);
       return uninterpretedOp(name, {type}, makeIntVars(arity, type), type);
@@ -352,6 +343,53 @@ struct IntOpGen::IntArithOp : public IntOp {
   // generate inlined int arithmetic function body such as `i1+i2`
   template <BinExpr::Binary OP> static const Expr *intArithExpr(unsigned size) {
     return new BinExpr(OP, makeIntVarExpr(1), makeIntVarExpr(2));
+  }
+
+  static const Expr *pow2(unsigned size, unsigned k) {
+    return new IntLit(
+        llvm::toString(llvm::APInt::getOneBitSet(size + 2, k), 10, false));
+  }
+
+  // With --rewrite-bitwise-ops, the exact integer model of and: bit k of v is
+  // set iff v mod 2^(k+1) >= 2^k, and the result adds 2^k for each bit set in
+  // both operands. The sum lies in [0, 2^size), and mod gives a negative
+  // operand its two's-complement bits. Width 1 keeps the uninterpreted
+  // function and its axioms.
+  static llvm::Optional<const Expr *> intAndExpr(unsigned size) {
+    if (size <= 1)
+      return llvm::None;
+    std::string mod = indexedName("$smod", {getIntTypeName(size)});
+    auto bit = [&](unsigned i, unsigned k) {
+      return new BinExpr(BinExpr::Gte,
+                         Expr::fn(mod, makeIntVarExpr(i), pow2(size, k + 1)),
+                         pow2(size, k));
+    };
+    const Expr *body = Expr::lit(0ULL);
+    for (unsigned k = 0; k < size; ++k)
+      body = new BinExpr(
+          BinExpr::Plus, body,
+          Expr::ifThenElse(new BinExpr(BinExpr::And, bit(1, k), bit(2, k)),
+                           pow2(size, k), Expr::lit(0ULL)));
+    return body;
+  }
+
+  // or and xor over and, as z3 and cvc5 build them when they int-blast:
+  // x | y = x + y - (x & y) and x ^ y = x + y - 2 (x & y), with the operands
+  // taken mod 2^size.
+  template <bool XOR>
+  static llvm::Optional<const Expr *> intOrXorExpr(unsigned size) {
+    if (size <= 1)
+      return llvm::None;
+    std::string type = getIntTypeName(size);
+    std::string mod = indexedName("$smod", {type});
+    const Expr *a = Expr::fn(indexedName("$and", {type}), makeIntVarExpr(1),
+                             makeIntVarExpr(2));
+    const Expr *sum = new BinExpr(
+        BinExpr::Plus, Expr::fn(mod, makeIntVarExpr(1), pow2(size, size)),
+        Expr::fn(mod, makeIntVarExpr(2), pow2(size, size)));
+    return new BinExpr(BinExpr::Minus, sum,
+                       XOR ? new BinExpr(BinExpr::Times, Expr::lit(2ULL), a)
+                           : a);
   }
 
   // generate inlined bv min/max function body such as
@@ -477,6 +515,13 @@ void IntOpGen::generateArithOps(std::stringstream &s) const {
   const auto bvBuiltinOp = new BuiltinOp<IntOp::attrT>(IntOp::bvAttrFunc);
   const auto intBuiltinOp = new BuiltinOp<IntOp::attrT>(IntOp::intAttrFunc);
   const auto uninterpretedOp = new UninterpretedOp();
+  // and, or and xor are exact with --rewrite-bitwise-ops, and uninterpreted
+  // without it
+  auto bitwiseOp = [&](PartialInlinedOp::exprT exact) -> Op * {
+    if (SmackOptions::RewriteBitwiseOps)
+      return new PartialInlinedOp(exact);
+    return uninterpretedOp;
+  };
   const std::vector<IntOpGen::IntArithOp> intArithOpTable{
       {"add", 2,
        new InlinedOp<IntOp::exprT>(
@@ -505,9 +550,12 @@ void IntOpGen::generateArithOps(std::stringstream &s) const {
       {"shl", 2, uninterpretedOp, bvBuiltinOp, false},
       {"lshr", 2, uninterpretedOp, bvBuiltinOp, false},
       {"ashr", 2, uninterpretedOp, bvBuiltinOp, false},
-      {"and", 2, uninterpretedOp, bvBuiltinOp, false},
-      {"or", 2, uninterpretedOp, bvBuiltinOp, false},
-      {"xor", 2, uninterpretedOp, bvBuiltinOp, false},
+      {"and", 2, bitwiseOp(IntOpGen::IntArithOp::intAndExpr), bvBuiltinOp,
+       false},
+      {"or", 2, bitwiseOp(IntOpGen::IntArithOp::intOrXorExpr<false>),
+       bvBuiltinOp, false},
+      {"xor", 2, bitwiseOp(IntOpGen::IntArithOp::intOrXorExpr<true>),
+       bvBuiltinOp, false},
       {"nand", 2, uninterpretedOp, bvBuiltinOp, false},
       {"not", 1, uninterpretedOp, bvBuiltinOp, false},
       {"tos", 1,
@@ -980,15 +1028,31 @@ void IntOpGen::generateMemOps(std::stringstream &s) const {
         s << prelude.unsafeStore(binding, prelude.mapUpdExpr(0, valExpr))
           << "\n";
       } else {
+        // A width that is not a multiple of 8 (bv33) occupies ceil(size/8)
+        // bytes: store it zero-extended to that byte boundary and load it by
+        // truncating the concatenation of those bytes. Concatenating only
+        // size/8 bytes, as before, gave $load.bytes.bv33 a bv32 body (and lost
+        // bit 32 on store); Boogie 2.x never computed the width of ++ so this
+        // surfaced only as a z3 sort error, while Boogie 3.x rejects it at
+        // type checking.
+        unsigned bytes = (size + 7) >> 3;
+        unsigned padded = bytes << 3;
+        auto storeVal =
+            padded == size
+                ? valExpr
+                : Expr::fn(indexedName("$zext", {type, getBvTypeName(padded)}),
+                           valExpr);
         auto loadBody = prelude.mapSelExpr(0);
-        auto storeBody = prelude.mapUpdExpr(0, Expr::bvExtract(valExpr, 8, 0));
-        for (unsigned i = 1; i < (size >> 3); ++i) {
+        auto storeBody = prelude.mapUpdExpr(0, Expr::bvExtract(storeVal, 8, 0));
+        for (unsigned i = 1; i < bytes; ++i) {
           unsigned lowerIdx = i << 3;
           unsigned upperIdx = lowerIdx + 8;
           loadBody = Expr::bvConcat(prelude.mapSelExpr(i), loadBody);
           storeBody = prelude.mapUpdExpr(
-              i, Expr::bvExtract(valExpr, upperIdx, lowerIdx), storeBody);
+              i, Expr::bvExtract(storeVal, upperIdx, lowerIdx), storeBody);
         }
+        if (padded != size)
+          loadBody = Expr::bvExtract(loadBody, size, 0);
         // e.g., function {:inline} $load.bytes.bv16(M: [ref] bv8, p: ref)
         // returns (bv16) { (M[$add.ref(p, 1)]++M[p]) }
         s << prelude.unsafeLoad(type, loadBody) << "\n";
@@ -999,11 +1063,6 @@ void IntOpGen::generateMemOps(std::stringstream &s) const {
       }
     }
   }
-}
-
-void IntOpGen::generateExtractValueFuncs(std::stringstream &s) const {
-  for (auto size : INTEGER_SIZES)
-    s << extractValue(size) << "\n";
 }
 
 void IntOpGen::generateBvIntConvs(std::stringstream &s) const {
@@ -1052,7 +1111,6 @@ void IntOpGen::generate(std::stringstream &s) const {
   generatePreds(s);
   generateMemOps(s);
   generateConvOps(s);
-  generateExtractValueFuncs(s);
 }
 
 void TypeDeclGen::generate(std::stringstream &s) const {
@@ -1308,16 +1366,11 @@ void PtrOpGen::generateConvOps(std::stringstream &s) const {
     << "\n";
 }
 
-void PtrOpGen::generateExtractValueFuncs(std::stringstream &s) const {
-  s << extractValue(Naming::PTR_TYPE) << "\n";
-}
-
 void PtrOpGen::generate(std::stringstream &s) const {
   generateArithOps(s);
   generatePreds(s);
   generateMemOps(s);
   generateConvOps(s);
-  generateExtractValueFuncs(s);
   generatePtrNumConvs(s);
 }
 
@@ -1817,14 +1870,6 @@ void FpOpGen::generateMemOps(std::stringstream &s) const {
   }
 }
 
-void FpOpGen::generateExtractValueFuncs(std::stringstream &s) const {
-  if (SmackOptions::FloatEnabled) {
-    for (auto bw : FP_BIT_WIDTHS)
-      s << extractValue(getFpTypeName(bw)) << "\n";
-  } else
-    s << extractValue(Naming::UNINTERPRETED_FLOAT_TYPE) << "\n";
-}
-
 void FpOpGen::generate(std::stringstream &s) const {
   // generate type-specific declarations
   if (SmackOptions::FloatEnabled) {
@@ -1845,7 +1890,6 @@ void FpOpGen::generate(std::stringstream &s) const {
   generateFpIntConv(s);
   generateConvOps(s);
   generateMemOps(s);
-  generateExtractValueFuncs(s);
 }
 
 std::string Prelude::getPrelude() {

@@ -171,8 +171,8 @@ def smackJsonToXmlGraph(strJsonOutput, args, hasBug, status):
           attribs = {"startline":str(jsonViolation['line'])}
           addGraphEdge(tree, lastNode, newNode, attribs)
           break
+        desc = jsonTrace["description"]
         if not pat.match(jsonTrace["file"]):
-          desc = jsonTrace["description"]
           formattedAssign = formatAssign(desc)
           # Make sure it is not return value
           if formattedAssign and formattedAssign.startswith('smack:ext:__VERIFIER_nondet'):
@@ -192,25 +192,30 @@ def smackJsonToXmlGraph(strJsonOutput, args, hasBug, status):
             prevColNo = jsonTrace["column"]
             lastNode = newNode
             lastEdge = newEdge
-          if "CALL" in desc:
-            # Add function to call stack
-            calledFunc = str(jsonTrace["description"][len("CALL "):]).strip()
-            if calledFunc.startswith("devirtbounce"):
-              print("Warning: calling function pointer dispatch procedure at line {0}".format(jsonTrace["line"]))
-              continue
-            if isSMACKInitFunc(calledFunc):
-              continue
-            callStack.append((calledFunc, jsonTrace["line"]))
-          if "RETURN from" in desc:
-            returnedFunc = str(desc[len("RETURN from "):]).strip()
-            if returnedFunc.startswith("devirtbounce"):
-              print("Warning: returning from function pointer dispatch procedure at line {0}".format(jsonTrace["line"]))
-              continue
-            if isSMACKInitFunc(returnedFunc):
-              continue
-            if returnedFunc != callStack[-1][0]:
-              raise RuntimeError('Procedure Call/Return dismatch at line {0}. Call stack head: {1}, returning from: {2}'.format(jsonTrace["line"], callStack[-1][0], returnedFunc))
-            callStack.pop()
+        # Track calls in every file, not only in the program's: the CALL and
+        # RETURN entries of one call can be in different files. For example,
+        # a call from a bounce function, which has no source location, to a
+        # function in SMACK's library is reported in the library, but its
+        # return is reported at the call to the bounce function.
+        if desc.startswith("CALL "):
+          # Add function to call stack
+          calledFunc = desc[len("CALL "):].strip()
+          if calledFunc.startswith("devirtbounce"):
+            print("Warning: calling function pointer dispatch procedure at line {0}".format(jsonTrace["line"]))
+            continue
+          if isSMACKInitFunc(calledFunc):
+            continue
+          callStack.append((calledFunc, jsonTrace["line"]))
+        if desc.startswith("RETURN from "):
+          returnedFunc = desc[len("RETURN from "):].strip()
+          if returnedFunc.startswith("devirtbounce"):
+            print("Warning: returning from function pointer dispatch procedure at line {0}".format(jsonTrace["line"]))
+            continue
+          if isSMACKInitFunc(returnedFunc):
+            continue
+          if returnedFunc != callStack[-1][0]:
+            raise RuntimeError('Procedure Call/Return dismatch at line {0}. Call stack head: {1}, returning from: {2}'.format(jsonTrace["line"], callStack[-1][0], returnedFunc))
+          callStack.pop()
     print()
     print()
     return prettify(tree.getroot())

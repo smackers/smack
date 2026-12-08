@@ -4,11 +4,18 @@
 #ifndef SMACKINSTVISITOR_H
 #define SMACKINSTVISITOR_H
 
+#include "smack/SmackRep.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/InstVisitor.h"
 #include <map>
 #include <set>
+#include <string>
 #include <unordered_set>
+#include <vector>
+
+namespace llvm {
+class DIType;
+}
 
 namespace smack {
 
@@ -19,11 +26,17 @@ class Block;
 class Stmt;
 class Expr;
 class Attr;
-class SmackRep;
 
 class SmackInstGenerator : public llvm::InstVisitor<SmackInstGenerator> {
 
 private:
+  struct SourceExpr {
+    std::string name;
+    const llvm::DIType *type;
+    bool isAddress;
+    bool isDerived;
+  };
+
   llvm::LoopInfo &loops;
   SmackRep *rep;
   ProcDecl *proc;
@@ -32,7 +45,7 @@ private:
   Block *currBlock;
   llvm::BasicBlock::const_iterator nextInst;
   std::map<const llvm::BasicBlock *, Block *> blockMap;
-  std::map<const llvm::Value *, std::string> sourceNames;
+  std::map<const llvm::Value *, std::vector<SourceExpr>> sourceExprs;
 
   Block *createBlock();
   Block *getBlock(llvm::BasicBlock *bb);
@@ -45,8 +58,29 @@ private:
   void nameInstruction(llvm::Instruction &i);
   void annotate(llvm::Instruction &i, Block *b);
 
+  void rememberSourceExpr(const llvm::Value *v, const SourceExpr &expr);
+  const std::vector<SourceExpr> *findSourceExprs(const llvm::Value *v) const;
+  std::vector<SourceExpr> sourceLValues(const llvm::Value *pointer) const;
+  void rememberLoadSourceExpr(llvm::LoadInst &i,
+                              const std::vector<SourceExpr> &lvalues);
+  void rememberGEPSourceExpr(llvm::GetElementPtrInst &i);
+  void rememberCastSourceExpr(llvm::CastInst &i);
+  void recordDerivedLValues(const std::vector<SourceExpr> &lvalues,
+                            const llvm::Value *value);
+  void recordSourceLValues(const llvm::Value *pointer,
+                           const llvm::Value *value);
+
   const Stmt *recordProcedureCall(const llvm::Value *V,
                                   std::list<const Attr *> attrs);
+
+  // --zero-init-lambdas, in __SMACK_static_init: the runs of zeros still to
+  // write per memory region, and the zero stores that they replace.
+  typedef std::pair<const llvm::GlobalVariable *, unsigned> InitTarget;
+  std::map<unsigned, std::vector<SmackRep::ZeroRun>> zeroFills;
+  std::set<const llvm::StoreInst *> zeroFilled;
+  bool zeroFillsPlanned = false;
+  void planZeroFills(const llvm::Function &F);
+  bool zeroInitialized(llvm::StoreInst &si);
 
 public:
   void emit(const Stmt *s);
@@ -91,6 +125,7 @@ public:
   void visitSelectInst(llvm::SelectInst &i);
   void visitCallInst(llvm::CallInst &i);
   void visitCallBrInst(llvm::CallBrInst &i);
+  void visitDbgDeclareInst(llvm::DbgDeclareInst &i);
   void visitDbgValueInst(llvm::DbgValueInst &i);
   // TODO implement va_arg
   void visitLandingPadInst(llvm::LandingPadInst &i);

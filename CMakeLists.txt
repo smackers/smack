@@ -2,7 +2,8 @@
 # This file is distributed under the MIT License. See LICENSE for details.
 #
 
-cmake_minimum_required(VERSION 3.4.3)
+# CMake 4 (as on Ubuntu 26.04) rejects a minimum below 3.5 and warns below 3.10.
+cmake_minimum_required(VERSION 3.10)
 project(smack)
 
 if(NOT WIN32 OR MSYS OR CYGWIN)
@@ -110,6 +111,7 @@ add_library(smackTranslator STATIC
   include/smack/SmackOptions.h
   include/smack/CodifyStaticInits.h
   include/smack/RemoveDeadDefs.h
+  include/smack/SmackFunctionInliner.h
   include/smack/ExtractContracts.h
   include/smack/VerifierCodeMetadata.h
   include/smack/SimplifyLibCalls.h
@@ -117,13 +119,15 @@ add_library(smackTranslator STATIC
   include/smack/VectorOperations.h
   include/smack/MemorySafetyChecker.h
   include/smack/IntegerOverflowChecker.h
-  include/smack/RewriteBitwiseOps.h
   include/smack/NormalizeLoops.h
   include/smack/RustFixes.h
   include/smack/AnnotateLoopExits.h
   include/smack/SplitAggregateValue.h
   include/smack/Prelude.h
   include/smack/SmackWarnings.h
+  include/smack/LoopBoundWarnings.h
+  include/smack/LowerVarArgs.h
+  include/smack/SummarizeLoops.h
   lib/smack/AddTiming.cpp
   lib/smack/BoogieAst.cpp
   lib/smack/BplFilePrinter.cpp
@@ -137,6 +141,7 @@ add_library(smackTranslator STATIC
   lib/smack/SmackOptions.cpp
   lib/smack/CodifyStaticInits.cpp
   lib/smack/RemoveDeadDefs.cpp
+  lib/smack/SmackFunctionInliner.cpp
   lib/smack/ExtractContracts.cpp
   lib/smack/VerifierCodeMetadata.cpp
   lib/smack/SimplifyLibCalls.cpp
@@ -144,13 +149,15 @@ add_library(smackTranslator STATIC
   lib/smack/VectorOperations.cpp
   lib/smack/MemorySafetyChecker.cpp
   lib/smack/IntegerOverflowChecker.cpp
-  lib/smack/RewriteBitwiseOps.cpp
   lib/smack/NormalizeLoops.cpp
   lib/smack/RustFixes.cpp
   lib/smack/AnnotateLoopExits.cpp
   lib/smack/SplitAggregateValue.cpp
   lib/smack/Prelude.cpp
   lib/smack/SmackWarnings.cpp
+  lib/smack/LoopBoundWarnings.cpp
+  lib/smack/LowerVarArgs.cpp
+  lib/smack/SummarizeLoops.cpp
 )
 
 add_executable(llvm2bpl

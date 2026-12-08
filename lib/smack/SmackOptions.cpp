@@ -81,6 +81,51 @@ const llvm::cl::opt<bool> SmackOptions::FailOnLoopExit(
     "fail-on-loop-exit",
     llvm::cl::desc("Add assert(false) to the end of each loop"));
 
+const llvm::cl::opt<bool> SmackOptions::LowerVarArgs(
+    "lower-varargs",
+    llvm::cl::desc("Give each call to a variadic function its own copy of the "
+                   "callee with the variadic arguments as parameters, and "
+                   "initialize the va_list from them, so that va_arg reads "
+                   "the values actually passed"));
+
+const llvm::cl::opt<unsigned> SmackOptions::MemoryIntrinsicThreshold(
+    "memory-intrinsic-threshold",
+    llvm::cl::desc("Expand constant-length memcpy/memset of at most this many "
+                   "bytes into per-offset map updates instead of emitting "
+                   "quantified axioms; 0 disables expansion"),
+    llvm::cl::init(0));
+
+const llvm::cl::opt<bool> SmackOptions::MemoryIntrinsicTriggers(
+    "memory-intrinsic-triggers",
+    llvm::cl::desc("Give the quantified memcpy/memset axioms an explicit "
+                   "trigger on the post-state memory map, suppressing the "
+                   "pre-state pattern Z3 would otherwise infer"));
+
+const llvm::cl::opt<bool> SmackOptions::MemoryIntrinsicSummaries(
+    "memory-intrinsic-summaries",
+    llvm::cl::desc("Model memcpy/memset as first-class map-valued functions "
+                   "with a single read axiom triggered on reads of the "
+                   "result, instead of three quantifiers per call (with "
+                   "bit-precise pointers: the three quantifiers with an "
+                   "explicit trigger)"));
+
+const llvm::cl::opt<bool> SmackOptions::ZeroInitLambdas(
+    "zero-init-lambdas",
+    llvm::cl::desc("In static initialization, write the runs of 16 or more "
+                   "zero elements that globals have in one memory region with "
+                   "one lambda assignment instead of one store per element"));
+
+const llvm::cl::opt<bool> SmackOptions::SummarizeLoops(
+    "summarize-loops",
+    llvm::cl::desc("Replace a loop that fills or copies a block of memory "
+                   "with one lambda assignment"));
+
+const llvm::cl::opt<unsigned> SmackOptions::UnrollBound(
+    "unroll-bound",
+    llvm::cl::desc("The loop unrolling bound the back-end verifier will be "
+                   "given; 0 means unknown"),
+    llvm::cl::init(0));
+
 const llvm::cl::opt<LLVMAssumeType> SmackOptions::LLVMAssumes(
     "llvm-assumes",
     llvm::cl::desc(
@@ -106,6 +151,12 @@ bool SmackOptions::isEntryPoint(llvm::StringRef name) {
     if (name == EP)
       return true;
   return false;
+}
+
+// --summarize-loops has no effect with memory-safety checks, which a summary
+// would skip, or with bit-vector pointers.
+bool SmackOptions::summarizeLoops() {
+  return SummarizeLoops && !MemorySafety && !BitPrecisePointers;
 }
 
 bool SmackOptions::shouldCheckFunction(llvm::StringRef name) {

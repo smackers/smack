@@ -17,7 +17,7 @@ from .replay import replay_error_trace
 from .frontend import link_bc_files, frontends, languages, extra_libs
 from .errtrace import error_trace, json_output_str
 
-VERSION = '2.10.0'
+VERSION = '2.11.0'
 
 
 class VResult(Flag):
@@ -406,6 +406,35 @@ def arguments():
                 when integer encoding is used''')
 
     translate_group.add_argument(
+        '--memory-intrinsic-threshold', metavar='N', default=0, type=int,
+        help='''expand constant-length memcpy/memset of at most N bytes into
+                per-offset map updates instead of quantified axioms
+                [default: %(default)s]''')
+
+    translate_group.add_argument(
+        '--memory-intrinsic-triggers', action='store_true', default=False,
+        help='''give the quantified memcpy/memset axioms an explicit trigger on
+                the post-state memory map''')
+
+    translate_group.add_argument(
+        '--memory-intrinsic-summaries', action='store_true', default=False,
+        help='''model memcpy/memset as map-valued functions with a single
+                read axiom triggered on reads of the result; under
+                --pointer-encoding=bit-vector this falls back to the quantified
+                axioms with explicit triggers''')
+
+    translate_group.add_argument(
+        '--zero-init-lambdas', action='store_true', default=False,
+        help='''in static initialization, write the runs of 16 or more zero
+                elements that globals have in one memory region with one
+                lambda assignment instead of one store per element''')
+
+    translate_group.add_argument(
+        '--summarize-loops', action='store_true', default=False,
+        help='''replace a loop that fills or copies a block of memory with
+                one lambda assignment''')
+
+    translate_group.add_argument(
         '--no-memory-splitting',
         action="store_true",
         default=False,
@@ -427,6 +456,13 @@ def arguments():
         action="store_true",
         default=False,
         help='enable static LLVM loop unrolling pass as a preprocessing step')
+
+    translate_group.add_argument(
+        '--lower-varargs',
+        action="store_true",
+        default=False,
+        help='model va_arg precisely by passing the variadic arguments to a '
+             'per-call-site copy of the callee')
 
     translate_group.add_argument(
         '--pthread',
@@ -470,6 +506,19 @@ def arguments():
         action="store_true",
         default=False,
         help='disable bit-precision-related optimizations with DSA')
+
+    translate_group.add_argument(
+        '--inline-funcs',
+        action="store_true",
+        default=False,
+        help='inline small functions before DSA analysis for precision')
+
+    translate_group.add_argument(
+        '--no-inline',
+        metavar='FUNC',
+        nargs='+',
+        default=[],
+        help='functions that should not be inlined')
 
     translate_group.add_argument(
         '--entry-points',
@@ -643,6 +692,15 @@ def arguments():
 
     args = parser.parse_args()
 
+    # Inlining moves code into the caller, and both of these options decide
+    # what to check by the function the code is in.
+    if args.inline_funcs:
+        if args.modular:
+            parser.error('--inline-funcs cannot be used with --modular')
+        if args.checked_functions:
+            parser.error(
+                '--inline-funcs cannot be used with --checked-functions')
+
     if not args.bc_file:
         args.bc_file = temporary_file('a', '.bc', args)
 
@@ -750,6 +808,8 @@ def llvm_to_bpl(args):
         cmd += ['-mem-mod-impls']
     if args.static_unroll:
         cmd += ['-static-unroll']
+    if args.lower_varargs:
+        cmd += ['-lower-varargs']
     if args.integer_encoding == 'bit-vector':
         cmd += ['-bit-precise']
     if args.integer_encoding == 'wrapped-integer':
@@ -760,8 +820,23 @@ def llvm_to_bpl(args):
         cmd += ['-bit-precise-pointers']
     if args.no_byte_access_inference:
         cmd += ['-no-byte-access-inference']
+    if args.inline_funcs:
+        cmd += ['-inline-funcs']
+    for func in args.no_inline:
+        cmd += ['-no-inline', func]
     if args.rewrite_bitwise_ops:
         cmd += ['-rewrite-bitwise-ops']
+    if args.memory_intrinsic_threshold:
+        cmd += ['-memory-intrinsic-threshold',
+                str(args.memory_intrinsic_threshold)]
+    if args.memory_intrinsic_triggers:
+        cmd += ['-memory-intrinsic-triggers']
+    if args.memory_intrinsic_summaries:
+        cmd += ['-memory-intrinsic-summaries']
+    if args.zero_init_lambdas:
+        cmd += ['-zero-init-lambdas']
+    if args.summarize_loops:
+        cmd += ['-summarize-loops']
     if args.no_memory_splitting:
         cmd += ['-no-memory-splitting']
     if args.check.contains_mem_safe_props():
@@ -772,6 +847,10 @@ def llvm_to_bpl(args):
         cmd += ['-rust-panics']
     if args.fail_on_loop_exit:
         cmd += ['-fail-on-loop-exit']
+    if not args.modular:
+        # Lets llvm2bpl warn only about the loops this bound fails to cover.
+        # Under --modular there is no such bound, so it is left unset.
+        cmd += ['-unroll-bound', str(args.unroll)]
     if args.llvm_assumes:
         cmd += ['-llvm-assumes=' + args.llvm_assumes]
     if args.float:
@@ -912,7 +991,7 @@ def verification_result(verifier_output, verifier):
         elif verifier == 'boogie':
             boogie_af_msg = re.search(
                 r'([\w#$~%.\/-]+)\((\d+),\d+\): '
-                r'Error: This assertion might not hold', verifier_output)
+                r'Error: this assertion could not be proved', verifier_output)
             if boogie_af_msg:
                 if re.match('.*[.]bpl$', boogie_af_msg.group(1)):
                     line_no = int(boogie_af_msg.group(2))
@@ -940,8 +1019,7 @@ def verification_result(verifier_output, verifier):
 def boogie_command(args):
     command = ["boogie"]
     command += [args.bpl_file]
-    command += ["/doModSetAnalysis"]
-    command += ["/useArrayTheory"]
+    command += ["/inferModifies"]
     command += ["/timeLimit:%s" % args.time_limit]
     command += ["/errorLimit:%s" % args.max_violations]
     if not args.modular:
@@ -1007,16 +1085,32 @@ def process_verifier_output(args, verifier_output):
 def verify_bpl(args):
     """Verify the Boogie source file with a back-end verifier."""
 
+    # We no longer override Z3's smt.qi.eager_threshold or smt.arith.solver.
+    # Both were workarounds tied to Z3 4.8.x and are obsolete as of Z3 5.0.0:
+    #
+    # - qi.eager_threshold=100 is a legacy Boogie default (see boogie-org/
+    #   boogie#73) that Boogie itself dropped in boogie-org/boogie#197 and
+    #   Corral demoted to its opt-in `oldCorralFlags` block. Since 100 exceeds
+    #   qi.lazy_threshold (20), it bypasses Z3's delayed instantiation queue
+    #   rather than merely widening it, and Z3 5.0.0 reworked the generation
+    #   accounting the threshold is compared against (Z3Prover/z3#10009).
+    #
+    # - arith.solver=2 pinned the legacy simplex solver to dodge the Z3 4.8.9
+    #   regression we reported in Z3Prover/z3#4702, which upstream closed as
+    #   fixed in 2025. Solver 6 has been the default since 4.8.9, is the only
+    #   one wired to nlsat (arith.nl.nra), and is where all upstream
+    #   arithmetic work has gone since.
+    #
+    # smt.array.extensional=false below is unrelated: it is a modeling choice
+    # that goes with the SMT theory of arrays, which Boogie uses for maps by
+    # default, not a Z3 workaround.
+
     if args.verifier == 'boogie' or args.modular:
         command = boogie_command(args)
         command += ["/proverOpt:O:smt.array.extensional=false"]
-        command += ["/proverOpt:O:smt.qi.eager_threshold=100"]
-        command += ["/proverOpt:O:smt.arith.solver=2"]
 
     elif args.verifier == 'corral':
         command = corral_command(args)
-        command += ["/bopt:proverOpt:O:smt.qi.eager_threshold=100"]
-        command += ["/bopt:proverOpt:O:smt.arith.solver=2"]
 
     elif args.verifier == 'symbooglix':
         command = symbooglix_command(args)

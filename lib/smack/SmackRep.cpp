@@ -6,13 +6,17 @@
 #include "smack/CodifyStaticInits.h"
 #include "smack/SmackOptions.h"
 #include "smack/VectorOperations.h"
+#include "llvm/ADT/StringExtras.h"
 
 #include "smack/BoogieAst.h"
 #include "smack/Debug.h"
 #include "smack/Naming.h"
 #include "smack/Regions.h"
 #include "smack/SmackWarnings.h"
+#include "smack/Staged.h"
+#include "smack/SummarizeLoops.h"
 
+#include <functional>
 #include <list>
 #include <queue>
 #include <set>
@@ -51,8 +55,6 @@ std::list<CallInst *> findCallers(Function *F) {
 } // namespace
 
 namespace smack {
-
-const unsigned MEMORY_INTRINSIC_THRESHOLD = 0;
 
 std::string indexedName(std::string name,
                         std::initializer_list<std::string> idxs) {
@@ -171,6 +173,56 @@ std::string SmackRep::vectorType(int n, Type *T) {
   return s.str();
 }
 
+// A struct or array value is a datatype with one constructor and one field per
+// element, named after its layout, so that types with the same layout share
+// it: { i8*, i32 } is $s2.ref.i32 and [4 x i8] is $a4.i8. Element types are
+// named the same way, so a nested aggregate names its own datatype.
+std::string SmackRep::aggregateType(const llvm::Type *T) {
+  std::list<std::string> fields;
+  std::stringstream s;
+  if (auto ST = llvm::dyn_cast<const llvm::StructType>(T)) {
+    s << "$s" << ST->getNumElements();
+    for (auto E : ST->elements()) {
+      fields.push_back(type(E));
+      s << "." << fields.back();
+    }
+  } else {
+    auto AT = llvm::cast<const llvm::ArrayType>(T);
+    auto E = type(AT->getElementType());
+    s << "$a" << AT->getNumElements() << "." << E;
+    fields.assign(AT->getNumElements(), E);
+  }
+  std::string name = s.str();
+  if (!auxDecls.count(name)) {
+    std::stringstream d;
+    d << "datatype " << name << " { mk." << name << "(";
+    unsigned i = 0;
+    for (auto &F : fields) {
+      d << (i ? ", " : "") << aggregateField(i) << ": " << F;
+      i++;
+    }
+    d << ") }";
+    addAuxiliaryDeclaration(Decl::code(name, d.str()));
+  }
+  return name;
+}
+
+std::string SmackRep::aggregateConstructor(const llvm::Type *T) {
+  return "mk." + aggregateType(T);
+}
+
+std::string SmackRep::aggregateField(unsigned idx) {
+  return "f" + std::to_string(idx);
+}
+
+const Expr *SmackRep::aggregateValue(const llvm::Type *T,
+                                     std::list<const llvm::Value *> elements) {
+  std::list<const Expr *> args;
+  for (auto E : elements)
+    args.push_back(expr(E));
+  return Expr::fn(aggregateConstructor(T), args);
+}
+
 std::string SmackRep::opName(const std::string &operation,
                              std::list<const llvm::Type *> types) {
   std::stringstream s;
@@ -239,6 +291,9 @@ std::string SmackRep::type(const llvm::Type *t) {
   else if (auto VT = dyn_cast<FixedVectorType>(t))
     return vectorType(VT->getNumElements(), VT->getElementType());
 
+  else if (t->isStructTy() || t->isArrayTy())
+    return aggregateType(t);
+
   else
     return Naming::PTR_TYPE;
 }
@@ -298,22 +353,45 @@ const Stmt *SmackRep::alloca(llvm::AllocaInst &i) {
   return Stmt::call(Naming::ALLOC, {size}, {naming->get(i)});
 }
 
+// `M := (lambda $x: ref :: if dst <= $x && $x < dst + len then v else M[$x])`
+// for a memset or memcpy call that --summarize-loops put in place of a loop,
+// where `v` is the value at address `$x`.
+static const Stmt *blockWrite(const Expr *M, const Expr *dst, const Expr *len,
+                              const Expr *x, const Expr *v) {
+  const Expr *inside =
+      Expr::and_(Expr::fn("$sle.ref.bool", dst, x),
+                 Expr::fn("$slt.ref.bool", x, Expr::fn("$add.ref", dst, len)));
+  return Stmt::assign(
+      M, Expr::lambda({{"$x", Naming::PTR_TYPE}},
+                      Expr::ifThenElse(inside, v, Expr::sel(M, x))));
+}
+
 const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
   unsigned length;
   if (auto CI = dyn_cast<ConstantInt>(mci.getLength()))
-    length = CI->getZExtValue();
+    length = CI->getLimitedValue(std::numeric_limits<unsigned>::max());
   else
     length = std::numeric_limits<unsigned>::max();
 
   unsigned r1 = regions->idx(mci.getRawDest(), length);
   unsigned r2 = regions->idx(mci.getRawSource(), length);
 
+  const Value *dst = mci.getRawDest(), *src = mci.getRawSource(),
+              *len = mci.getLength();
+
+  if (mci.getMetadata(SummarizeLoops::CALL_KIND)) {
+    const Expr *x = Expr::id("$x");
+    return blockWrite(
+        Expr::id(memReg(r1)), expr(dst),
+        integerToPointer(expr(len), len->getType()->getIntegerBitWidth()), x,
+        Expr::sel(Expr::id(memReg(r2)),
+                  Expr::fn("$add.ref",
+                           Expr::fn("$sub.ref", expr(src), expr(dst)), x)));
+  }
+
   const Type *T = regions->get(r1).getType();
   Decl *P = memcpyProc(T ? type(T) : intType(8), length);
   auxDecls[P->getName()] = P;
-
-  const Value *dst = mci.getRawDest(), *src = mci.getRawSource(),
-              *len = mci.getLength();
 
   return Stmt::call(
       P->getName(),
@@ -326,18 +404,24 @@ const Stmt *SmackRep::memcpy(const llvm::MemCpyInst &mci) {
 const Stmt *SmackRep::memset(const llvm::MemSetInst &msi) {
   unsigned length;
   if (auto CI = dyn_cast<ConstantInt>(msi.getLength()))
-    length = CI->getZExtValue();
+    length = CI->getLimitedValue(std::numeric_limits<unsigned>::max());
   else
     length = std::numeric_limits<unsigned>::max();
 
   unsigned r = regions->idx(msi.getRawDest(), length);
 
+  const Value *dst = msi.getRawDest(), *val = msi.getValue(),
+              *len = msi.getLength();
+
+  if (msi.getMetadata(SummarizeLoops::CALL_KIND))
+    return blockWrite(
+        Expr::id(memReg(r)), expr(dst),
+        integerToPointer(expr(len), len->getType()->getIntegerBitWidth()),
+        Expr::id("$x"), expr(val));
+
   const Type *T = regions->get(r).getType();
   Decl *P = memsetProc(T ? type(T) : intType(8), length);
   auxDecls[P->getName()] = P;
-
-  const Value *dst = msi.getRawDest(), *val = msi.getValue(),
-              *len = msi.getLength();
 
   return Stmt::call(
       P->getName(),
@@ -345,6 +429,80 @@ const Stmt *SmackRep::memset(const llvm::MemSetInst &msi) {
        integerToPointer(expr(len), len->getType()->getIntegerBitWidth()),
        Expr::lit(msi.isVolatile())},
       {memReg(r)});
+}
+
+// --zero-init-lambdas. Whether `si`, a store of __SMACK_static_init, writes
+// an element of a global to a region that zeroFill can initialize: a map of
+// integers or of pointers, with integer pointers (as for the memory intrinsic
+// summaries; see readOverCopy). If so, describes the store in `S`. The zero
+// that a fill of the region writes is any integer zero or null pointer, except
+// that maps of bit-vectors take only a zero of their own kind (a null pointer
+// stored to a byte map goes through $p2i). A store wider than a byte to an
+// untyped map of unbounded integers is partial: it writes one address and
+// leaves the rest of its bytes as they were.
+bool SmackRep::initStore(const llvm::StoreInst &si, InitStore &S) {
+  if (SmackOptions::BitPrecisePointers)
+    return false;
+  const Value *P = si.getPointerOperand();
+  const Value *V = si.getValueOperand();
+  APInt offset(targetData->getIndexTypeSizeInBits(P->getType()), 0);
+  S.global = dyn_cast<GlobalVariable>(
+      P->stripAndAccumulateConstantOffsets(*targetData, offset, true));
+  if (!S.global || offset.isNegative())
+    return false;
+  S.region = regions->idx(P);
+  const Type *T = regions->get(S.region).getType();
+  if (regions->get(S.region).isSingleton() ||
+      (T && !T->isIntegerTy() && !T->isPointerTy()))
+    return false;
+  unsigned long long size =
+      targetData->getTypeStoreSize(V->getType()).getFixedSize();
+  S.begin = offset.getZExtValue();
+  S.end = S.begin + size;
+  bool null = isa<ConstantPointerNull>(V);
+  const ConstantInt *CI = dyn_cast<ConstantInt>(V);
+  bool zeroInt = CI && CI->isZero();
+  if (SmackOptions::BitPrecise)
+    S.zero = T && T->isPointerTy() ? null : zeroInt;
+  else
+    S.zero = null || zeroInt;
+  S.partial = !SmackOptions::BitPrecise && !T && size > 1;
+  return true;
+}
+
+// `M := (lambda $x: ref :: if (p1 <= $x && $x < p1 + n1) || (p2 <= $x && ...)
+// then 0 else M[$x])` for region R: the map M with its own zero at every
+// address of every run, where a run starts at the address p of a global plus
+// an offset and has n bytes. All the runs of a region are in one lambda. The
+// verifier answers a read through only so many assignments of this kind, and
+// with one for each run a region of more than about twenty runs lost what the
+// initializer had stored before them.
+const Stmt *SmackRep::zeroFill(unsigned R, const std::vector<ZeroRun> &runs) {
+  const Type *T = regions->get(R).getType();
+  const Expr *zero = T && T->isPointerTy()
+                         ? Expr::id(Naming::NULL_VAL)
+                         : integerLit(0ULL, T ? T->getIntegerBitWidth() : 8);
+  const Expr *M = Expr::id(memPath(R));
+  const Expr *x = Expr::id("$x");
+  std::vector<const Expr *> inside;
+  for (const ZeroRun &run : runs) {
+    const Expr *p = pa(expr(run.global), run.offset);
+    inside.push_back(
+        Expr::and_(Expr::fn("$sle.ref.bool", p, x),
+                   Expr::fn("$slt.ref.bool", x, pa(p, run.length))));
+  }
+  // Joined in pairs, so that many runs do not nest deeply.
+  while (inside.size() > 1) {
+    std::vector<const Expr *> pairs;
+    for (size_t i = 0; i < inside.size(); i += 2)
+      pairs.push_back(i + 1 < inside.size()
+                          ? Expr::or_(inside[i], inside[i + 1])
+                          : inside[i]);
+    inside.swap(pairs);
+  }
+  return Stmt::assign(
+      M, Expr::lambda({{"$x", Naming::PTR_TYPE}},
+                      Expr::ifThenElse(inside[0], zero, Expr::sel(M, x))));
 }
 
 const Stmt *SmackRep::valueAnnotation(const CallInst &CI) {
@@ -395,7 +553,7 @@ const Stmt *SmackRep::valueAnnotation(const CallInst &CI) {
     if ((A = dyn_cast<const Argument>(V))) {
       auto PT = dyn_cast<const PointerType>(A->getType());
       assert(PT && "Expected pointer argument.");
-      T = PT->getElementType();
+      T = PT->getPointerElementType();
       addr = expr(A);
 
     } else if (auto GEP = dyn_cast<const GetElementPtrInst>(V)) {
@@ -412,7 +570,7 @@ const Stmt *SmackRep::valueAnnotation(const CallInst &CI) {
       assert(A->hasName() && "Expected named argument.");
       auto PT = dyn_cast<PointerType>(V->getType());
       assert(PT && "Expected pointer type result of load instruction.");
-      T = PT->getElementType();
+      T = PT->getPointerElementType();
       addr = ptrArith(GEP);
 
     } else {
@@ -509,11 +667,11 @@ const Expr *SmackRep::load(const llvm::Value *P) {
   const Expr *M = Expr::id(memPath(R));
   std::string N =
       Naming::LOAD + "." +
-      (bytewise
-           ? "bytes."
-           : (isUnsafeFloatAccess(T->getElementType(), resultTy) ? "unsafe."
-                                                                 : "")) +
-      type(T->getElementType());
+      (bytewise ? "bytes."
+                : (isUnsafeFloatAccess(T->getPointerElementType(), resultTy)
+                       ? "unsafe."
+                       : "")) +
+      type(T->getPointerElementType());
   return singleton ? M : Expr::fn(N, M, SmackRep::expr(P));
 }
 
@@ -524,7 +682,7 @@ const Stmt *SmackRep::store(const Value *P, const Value *V) {
 const Stmt *SmackRep::store(const Value *P, const Expr *V) {
   const PointerType *T = dyn_cast<PointerType>(P->getType());
   assert(T && "Expected pointer type.");
-  return store(regions->idx(P), T->getElementType(), expr(P), V);
+  return store(regions->idx(P), T->getPointerElementType(), expr(P), V);
 }
 
 const Stmt *SmackRep::store(unsigned R, const Type *T, const Expr *P,
@@ -637,9 +795,9 @@ const Expr *SmackRep::lit(const llvm::Value *v, bool isUnsigned,
     // Signed values -1 is special since it appears often because i--
     // gets translated into i + (-1), and so in that context it should
     // be a signed integer.
-    bool neg = width > 1 &&
-               (isUnsigned ? (isUnsignedInst ? false : API.getSExtValue() == -1)
-                           : ci->isNegative());
+    bool neg =
+        width > 1 && (isUnsigned ? (isUnsignedInst ? false : API.isAllOnes())
+                                 : ci->isNegative());
     SmallString<32> str;
     (neg ? API.abs() : API).toString(str, 10, false);
     const Expr *e = SmackOptions::BitPrecise
@@ -852,7 +1010,24 @@ const Expr *SmackRep::expr(const llvm::Value *v, bool isConstIntUnsigned,
       return VectorOperations(this).constant(cv);
 
     } else if (auto cd = dyn_cast<const ConstantAggregateZero>(constant)) {
-      return VectorOperations(this).constant(cd);
+      if (cd->getType()->isVectorTy())
+        return VectorOperations(this).constant(cd);
+      std::list<const Value *> elements;
+      for (unsigned i = 0; i < cd->getElementCount().getFixedValue(); i++)
+        elements.push_back(cd->getElementValue(i));
+      return aggregateValue(cd->getType(), elements);
+
+    } else if (isa<ConstantStruct>(constant) || isa<ConstantArray>(constant)) {
+      std::list<const Value *> elements;
+      for (auto &E : constant->operands())
+        elements.push_back(E.get());
+      return aggregateValue(constant->getType(), elements);
+
+    } else if (auto ca = dyn_cast<const ConstantDataArray>(constant)) {
+      std::list<const Value *> elements;
+      for (unsigned i = 0; i < ca->getNumElements(); i++)
+        elements.push_back(ca->getElementAsConstant(i));
+      return aggregateValue(ca->getType(), elements);
 
     } else if (constant->isNullValue())
       return Expr::id(Naming::NULL_VAL);
@@ -905,6 +1080,166 @@ const Expr *SmackRep::cast(unsigned opcode, const llvm::Value *v,
 
 bool SmackRep::isBitwiseOp(llvm::Instruction *I) {
   return I->isShift() || I->isBitwiseLogicOp();
+}
+
+// x and, or or xor a constant m, as linear arithmetic over mods of x. The bits
+// of x in [lo, hi), left in place, are x mod 2^hi - x mod 2^lo; mod gives a
+// negative x its two's-complement bits. x & m adds this field for each run of
+// ones in m; x | m is m plus the fields where m has zeros; x ^ m is m plus the
+// fields where m has zeros, minus those where it has ones. Adjacent fields
+// share a boundary, so the sum is collected per boundary: x & 255 is
+// x mod 256, and x ^ (2^w - 1), LLVM's ~x, is (2^w - 1) - x mod 2^w.
+static const Expr *constantMaskOp(unsigned opcode, const Expr *x,
+                                  const APInt &m, const std::string &mod) {
+  unsigned w = m.getBitWidth();
+  std::map<unsigned, int> coef; // j -> coefficient of x mod 2^j
+  for (unsigned lo = 0, hi; lo < w; lo = hi) {
+    bool one = m[lo];
+    for (hi = lo + 1; hi < w && m[hi] == one;)
+      ++hi;
+    int s = opcode == Instruction::And  ? (one ? 1 : 0)
+            : opcode == Instruction::Or ? (one ? 0 : 1)
+                                        : (one ? -1 : 1);
+    coef[hi] += s;
+    if (lo > 0)
+      coef[lo] -= s;
+  }
+  llvm::Optional<const Expr *> e;
+  if (opcode != Instruction::And && !m.isZero())
+    e = new IntLit(llvm::toString(m, 10, false));
+  for (auto it = coef.rbegin(); it != coef.rend(); ++it) {
+    int c = it->second;
+    if (c == 0)
+      continue;
+    auto modulus = APInt::getOneBitSet(w + 1, it->first);
+    const Expr *t =
+        Expr::fn(mod, x, new IntLit(llvm::toString(modulus, 10, false)));
+    if (c == 2 || c == -2)
+      t = new BinExpr(BinExpr::Times, Expr::lit(2ULL), t);
+    if (!e)
+      e = c > 0 ? t : new BinExpr(BinExpr::Minus, Expr::lit(0ULL), t);
+    else
+      e = new BinExpr(c > 0 ? BinExpr::Plus : BinExpr::Minus, *e, t);
+  }
+  return e.getValueOr(Expr::lit(0ULL));
+}
+
+// With --rewrite-bitwise-ops in the integer encodings, a scalar and, or or
+// xor with a constant operand is a few mods of the other operand
+// (constantMaskOp). Any other becomes a call to a procedure, emitted once per
+// operation and width, whose body applies the prelude's exact model of the
+// operation. Corral leaves a call it has not inlined unconstrained and inlines
+// it only when a counterexample passes through it, so an operation costs
+// nothing until it matters.
+llvm::Optional<const Stmt *>
+SmackRep::bitwiseCall(const llvm::BinaryOperator *BO) {
+  if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise)
+    return llvm::None;
+  auto opcode = BO->getOpcode();
+  if (opcode != Instruction::And && opcode != Instruction::Or &&
+      opcode != Instruction::Xor)
+    return llvm::None;
+  auto T = BO->getType();
+  if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
+    return llvm::None;
+
+  const Expr *x = expr(BO->getOperand(0), true);
+  const Expr *y = expr(BO->getOperand(1), true);
+  std::string r = naming->get(*BO);
+
+  for (unsigned k = 0; k < 2; ++k)
+    if (auto C = dyn_cast<ConstantInt>(BO->getOperand(k)))
+      return Stmt::assign(Expr::id(r),
+                          constantMaskOp(opcode, k ? x : y, C->getValue(),
+                                         opName("$smod", {T})));
+
+  std::string ty = type(T);
+  std::string name = Naming::INSTRUCTION_TABLE.at(opcode) + ".proc." + ty;
+  if (!auxDecls.count(name)) {
+    std::stringstream s;
+    s << "procedure " << name << "($x: " << ty << ", $y: " << ty
+      << ") returns ($r: " << ty
+      << ")\n{\n  $r := " << opName(Naming::INSTRUCTION_TABLE.at(opcode), {T})
+      << "($x, $y);\n}";
+    addAuxiliaryDeclaration(Decl::code(name, s.str()));
+  }
+  return Stmt::call(name, {x, y}, {r});
+}
+
+// The integer model of x << y, x >> y and x >>a y on w bits, written once
+// over staged values. An amount k in [0, w) is exact linear arithmetic: shl
+// is x * 2^k mod 2^w, lshr is (x mod 2^w) div 2^k, and ashr divides the
+// signed reading of x by 2^k, since div rounds down for a positive divisor
+// just as ashr does. Any other amount gives what SMT-LIB's bit-vector shifts
+// give, as in the bit-vector encoding: 0, or the sign bit repeated for ashr.
+// The amount is read mod 2^w, as x is: in the unwrapped encoding it can lie
+// outside [0, 2^w) and still stand for its low w bits. A static amount
+// selects its case while SMACK runs; a dynamic one becomes a case split in
+// the generated Boogie.
+static Staged shiftModel(unsigned opcode, const Staged &x, const Staged &y,
+                         unsigned w, const StagedOps &O) {
+  const Staged P = Staged::pow2(w), half = Staged::pow2(w - 1);
+  const Staged amount = O.mod(y, P);
+  auto atK = [&](unsigned k) -> Staged {
+    if (opcode == Instruction::Shl)
+      return O.mod(O.mul(x, Staged::pow2(k)), P);
+    Staged ux = O.mod(x, P);
+    if (opcode == Instruction::LShr)
+      return O.div(ux, Staged::pow2(k));
+    Staged sx = O.ite(
+        O.gte(ux, half), [&] { return O.sub(ux, P); }, [&] { return ux; });
+    return O.div(sx, Staged::pow2(k));
+  };
+  auto outOfRange = [&]() -> Staged {
+    if (opcode != Instruction::AShr)
+      return Staged::num(0);
+    return O.ite(
+        O.gte(O.mod(x, P), half), [] { return Staged::num(-1); },
+        [] { return Staged::num(0); });
+  };
+  std::function<Staged(unsigned)> from = [&](unsigned k) -> Staged {
+    if (k == w)
+      return outOfRange();
+    return O.ite(
+        O.eq(amount, Staged::num(k)), [&] { return atK(k); },
+        [&] { return from(k + 1); });
+  };
+  return from(0);
+}
+
+// With --rewrite-bitwise-ops in the integer encodings, every scalar shift
+// goes through shiftModel. A constant amount folds to one case. A variable
+// amount calls a procedure whose body is the whole case split, so Corral
+// expands it only for a counterexample that passes through the call.
+llvm::Optional<const Stmt *> SmackRep::shift(const llvm::BinaryOperator *BO) {
+  if (!SmackOptions::RewriteBitwiseOps || SmackOptions::BitPrecise ||
+      !BO->isShift())
+    return llvm::None;
+  auto T = BO->getType();
+  if (!T->isIntegerTy() || T->getIntegerBitWidth() <= 1)
+    return llvm::None;
+  unsigned w = T->getIntegerBitWidth();
+  unsigned opcode = BO->getOpcode();
+  StagedOps O(opName("$smod", {T}), opName("$idiv", {T}));
+  const Expr *x = expr(BO->getOperand(0), true);
+  std::string r = naming->get(*BO);
+
+  if (auto C = dyn_cast<ConstantInt>(BO->getOperand(1)))
+    return Stmt::assign(
+        Expr::id(r),
+        shiftModel(opcode, x, Staged::unsignedOf(C->getValue()), w, O).expr());
+
+  std::string ty = type(T);
+  std::string name = Naming::INSTRUCTION_TABLE.at(opcode) + ".proc." + ty;
+  if (!auxDecls.count(name)) {
+    std::stringstream s;
+    s << "procedure " << name << "($x: " << ty << ", $y: " << ty
+      << ") returns ($r: " << ty << ")\n{\n  $r := "
+      << shiftModel(opcode, Expr::id("$x"), Expr::id("$y"), w, O).expr()
+      << ";\n}";
+    addAuxiliaryDeclaration(Decl::code(name, s.str()));
+  }
+  return Stmt::call(name, {x, expr(BO->getOperand(1), true)}, {r});
 }
 
 bool SmackRep::isFpArithOp(llvm::Instruction *I) {
@@ -1213,9 +1548,7 @@ const Stmt *SmackRep::inverseFPCastAssume(const Value *src,
 
 const Stmt *SmackRep::inverseFPCastAssume(const StoreInst *si) {
   const Value *P = si->getPointerOperand();
-  const PointerType *PT = dyn_cast<PointerType>(P->getType());
-  assert(PT && "Expected pointer type.");
-  const Type *T = PT->getElementType();
+  const Type *T = si->getValueOperand()->getType();
   unsigned R = regions->idx(P);
   if (!T->isFloatingPointTy() || !regions->get(R).bytewiseAccess() ||
       regions->get(R).isSingleton()) {
@@ -1253,15 +1586,14 @@ Decl *SmackRep::getInitFuncs() {
 
 void SmackRep::addAllocSizeAttr(const llvm::GlobalVariable *G,
                                 std::list<const Attr *> &ax) {
-  auto T = dyn_cast<const PointerType>(G->getType());
-  assert(T && "Global variables should have pointer types!");
-  if (T->getElementType()->isSized()) {
-    auto allocSize = targetData->getTypeAllocSize(T->getElementType());
+  if (G->getValueType()->isSized()) {
+    auto allocSize = targetData->getTypeAllocSize(G->getValueType());
     ax.push_back(Attr::attr("allocSize", allocSize));
   }
 }
 
-std::list<Decl *> SmackRep::globalDecl(const llvm::GlobalValue *v) {
+std::list<Decl *> SmackRep::globalDecl(const llvm::GlobalValue *v,
+                                       bool allocate) {
   using namespace llvm;
   std::list<Decl *> decls;
   std::list<const Attr *> ax;
@@ -1272,6 +1604,12 @@ std::list<Decl *> SmackRep::globalDecl(const llvm::GlobalValue *v) {
 
   unsigned size = 0;
   bool external = false;
+  // Whether `size` is this object's real size. It is not for an external
+  // declaration, whose definition we cannot see, nor for an unsized type;
+  // both fall back to a placeholder below. An object whose type is sized but
+  // empty -- a zero-length array, an empty struct -- has a real size of zero,
+  // which has to be told apart from those two cases.
+  bool sizeKnown = false;
 
   if (v->isThreadLocal())
     ax.push_back(Attr::attr("treadLocal"));
@@ -1286,15 +1624,19 @@ std::list<Decl *> SmackRep::globalDecl(const llvm::GlobalValue *v) {
       if (const PointerType *t = dyn_cast<const PointerType>(g->getType())) {
 
         // in case we can determine the size of the element type ...
-        if (t->getElementType()->isSized())
-          size = storageSize(t->getElementType());
+        if (t->getPointerElementType()->isSized()) {
+          size = storageSize(t->getPointerElementType());
+          sizeKnown = true;
+        }
 
         // otherwise (e.g. for function declarations), use a default size
         else
           size = 1024;
 
-      } else
+      } else {
         size = storageSize(g->getType());
+        sizeKnown = true;
+      }
 
       if (!g->hasName() || !STRING_CONSTANT.match(g->getName().str())) {
         if (numElems > 1)
@@ -1308,22 +1650,28 @@ std::list<Decl *> SmackRep::globalDecl(const llvm::GlobalValue *v) {
 
   decls.push_back(Decl::constant(name, Naming::PTR_TYPE, ax, false));
 
-  if (!size)
-    size = targetData->getPrefTypeAlignment(v->getType());
+  // Reserving address space and recording the object's size are two different
+  // jobs, and they part company for an object with no bytes: it still needs an
+  // address of its own, distinct from every other object, but every access to
+  // it is out of bounds. Give it the type's alignment to sit in and record its
+  // size as it is.
+  unsigned reserved =
+      size ? size : targetData->getPrefTypeAlignment(v->getType());
 
   // Add padding between globals to be able to check memory overflows/underflows
   const unsigned globalsPadding = 1024;
   if (external) {
     decls.push_back(Decl::axiom(Expr::eq(
         Expr::id(name), Expr::fn("$add.ref", Expr::id(Naming::GLOBALS_BOTTOM),
-                                 pointerLit(externsOffset -= size)))));
+                                 pointerLit(externsOffset -= reserved)))));
   } else {
-    decls.push_back(Decl::axiom(Expr::eq(
-        Expr::id(name), pointerLit(globalsOffset -= (size + globalsPadding)))));
+    decls.push_back(Decl::axiom(
+        Expr::eq(Expr::id(name),
+                 pointerLit(globalsOffset -= (reserved + globalsPadding)))));
   }
 
-  if (!llvm::isa<Function>(v))
-    globalAllocations[v] = size;
+  if (!llvm::isa<Function>(v) && allocate)
+    globalAllocations[v] = sizeKnown ? size : reserved;
 
   return decls;
 }
@@ -1332,17 +1680,142 @@ const Expr *SmackRep::declareIsExternal(const Expr *e) {
   return Expr::fn(Naming::EXTERNAL_ADDR, e);
 }
 
+// The read-over-copy encoding (--memory-intrinsic-summaries) is only used with
+// integer pointers. Under --pointer-encoding=bit-vector the
+// single read axiom is a worse problem for Z3's bit-vector solver than the
+// three guarded implications: through Corral (Boogie 3.5.7, Z3 5.0.0) one
+// 32-byte memcpy between distinct regions whose destination is read a few
+// times afterwards (phase-2 t07_distinct) ran 94,130 smack.copy.read instances
+// at generation 0 with 324,940 conflicts and was killed at 300 s, where the
+// quantified axioms verify it in ~25 s, and an 8-byte struct copy
+// (test/c/bits/pack_struct.c) costs 2.6x the rlimit. The instance counts are
+// tiny in the second case, so it is the bit-vector reasoning around the
+// instantiated `ite` body, not instantiation volume, that hurts. With
+// bit-vector pointers a request for read-over-copy therefore degrades to the
+// quantified axioms with the explicit post-state trigger: over 44 bit-vector
+// programs with an intrinsic that form had no verdict regression, no new
+// timeout, no wall regression above 2x and no more instances than the
+// untriggered axioms on 42 of them, and turned two of their timeouts into
+// verdicts. The wrapped integer encoding keeps integer pointers and keeps the
+// read-over-copy form.
+static bool readOverCopy() {
+  return SmackOptions::MemoryIntrinsicSummaries &&
+         !SmackOptions::BitPrecisePointers;
+}
+
+// Whether the quantified axioms carry the explicit {M.ret[x]} trigger: always
+// under --memory-intrinsic-triggers, and whenever read-over-copy was requested
+// but bit-vector pointers rule it out.
+static bool intrinsicTrigger() {
+  return SmackOptions::MemoryIntrinsicTriggers ||
+         (SmackOptions::MemoryIntrinsicSummaries &&
+          SmackOptions::BitPrecisePointers);
+}
+
+// Attribute prefix shared by the quantified memory-intrinsic axioms: a stable
+// qid, and under --memory-intrinsic-triggers an explicit trigger on the
+// post-state map. Without a trigger Z3 infers its own, and for the two frame
+// axioms (whose body is `M.ret[x] == M.dst[x]`) it infers *two* patterns -- one
+// per incarnation -- so every intrinsic bridges the pre- and post-state maps in
+// both directions. On a region that DSA collapsed to a single map that back
+// edge re-creates shifted indices on the newest incarnation and the
+// instantiation set doubles per intrinsic in the chain. Pinning the trigger to
+// the post-state map cuts the back edge; it cannot affect soundness, only which
+// obligations remain provable.
+static std::string intrinsicQuant(const std::string &qid) {
+  std::string attrs = "{:qid \"" + qid + "\"} ";
+  if (intrinsicTrigger())
+    attrs += "{M.ret[x]} ";
+  return attrs;
+}
+
+// Under --memory-intrinsic-summaries the intrinsic's result is a first-class
+// map-valued function of its arguments, `fn(params)`, defined by ONE read axiom
+// whose only trigger is a read of the result: `fn(params)[x]`. A read of the
+// post-state is then expanded on demand into a read of the pre-state map(s),
+// and an instance can only create reads on strictly earlier maps, so there is
+// no back edge from the pre-state map and no matching loop. Pointwise this is
+// exactly the conjunction of the three quantified axioms above for every len
+// (the ite else-branch covers everything outside [dst, dst+len), including
+// len <= 0 and wrapped bit-vector ranges, where the frame axioms overlap and
+// agree). Emitted once per element type, keyed by the function's name.
+//
+// The axiom carries {:weight 0}. z3 (5.0.0, smt/qi_queue.cpp) prices every
+// E-matching instance at cost = weight + generation, where generation is the
+// largest generation of the terms bound by the trigger, and stamps every term
+// the instance creates with generation = cost (get_new_gen; weight 0 keeps the
+// bindings' generation, with the sole exception 0 -> 1). Instances with cost
+// above smt.qi.lazy_threshold (20) are never asserted, and the query comes back
+// `unknown`, which Boogie reports as a failed assertion. A chain of k intrinsic
+// calls expands a read of the last result through k nested applications: with
+// the default weight 1 the k-th expansion costs k + 1, so a copy chain deeper
+// than 20 turns into a spurious error; with weight 0 every expansion stays at
+// generation 1 and cost 1, independent of the depth of the chain.
+//
+// Weight 0 removes z3's generation brake, so this relies on the axiom being
+// incapable of a matching loop, which holds for these reasons:
+//   * the sole pattern is a read of the result, `fn(params)[x]`; the axiom is
+//     never triggered by a read of an argument map;
+//   * an instance creates reads only on the argument maps D/S, which are proper
+//     subterms of the trigger and earlier incarnations of the memory under
+//     Boogie's passification; the map position strictly decreases along every
+//     chain of instances, so the closure of any seed read is finite (bounded by
+//     the number of intrinsic calls between the seed and the ground store);
+//   * no other SMACK-generated formula creates a read of an application from a
+//     read of an argument map (the remaining quantifiers mention no memory
+//     map, and z3's array axioms create reads only on store terms), so the
+//     upward edge from argument map to result cannot be produced by anything
+//     SMACK emits. The only way to close the cycle is an asserted equality
+//     between an application and its own argument (`M1 == fn(M0,..)` and
+//     `M1 == M0`), which SMACK never emits.
+// Adding a trigger on an argument map (`{D[x]}`, `{S[y]}`), or asserting such
+// an equality, invalidates this argument and would make the weight-0 axiom
+// loop without bound; if that ever becomes necessary the default weight must
+// be restored.
+void SmackRep::intrinsicSummary(const std::string &fn, const std::string &type,
+                                const std::string &params,
+                                const std::string &qid,
+                                const std::string &value) {
+  if (auxDecls.count(fn))
+    return;
+  std::string names = params;
+  for (size_t i = names.find(':'); i != std::string::npos;
+       i = names.find(':')) {
+    size_t e = names.find(',', i);
+    names.erase(i, e == std::string::npos ? std::string::npos : e - i);
+  }
+  std::string app = fn + "(" + names + ")";
+  std::stringstream s;
+  s << "function " << fn << "(" << params << ") : [ref] " << type << ";\n"
+    << "axiom (forall " << params << ", x: ref :: {:qid \"" << qid
+    << "\"} {:weight 0} {" << app << "[x]} " << app << "[x] == (if "
+    << "$sle.ref.bool(dst,x) && $slt.ref.bool(x,$add.ref(dst,len)) then "
+    << value << " else D[x]));\n";
+  auxDecls[fn] = Decl::code(fn, s.str());
+}
+
+// Offsets inside the scalar-expanded intrinsics must be pointer literals
+// (`3bv64` under --pointer-encoding=bit-vector, `3` otherwise); a bare integer
+// fails Boogie's type check as soon as pointers are bit-vectors.
+std::string SmackRep::ptrOffset(unsigned offset) {
+  std::stringstream t;
+  pointerLit(offset)->print(t);
+  return t.str();
+}
+
 Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
   std::stringstream s;
 
   std::string name = Naming::MEMCPY + "." + type;
-  bool no_quantifiers = length <= MEMORY_INTRINSIC_THRESHOLD;
+  bool no_quantifiers = length <= SmackOptions::MemoryIntrinsicThreshold;
 
   if (no_quantifiers)
     name = name + "." + std::to_string(length);
-  SmackWarnings::warnInfo(
-      "warning: memory intrinsic length exceeds threshold (" +
-      std::to_string(MEMORY_INTRINSIC_THRESHOLD) + "adding quantifiers.");
+  else
+    SmackWarnings::warnInfo(
+        "warning: memory intrinsic length exceeds threshold (" +
+        std::to_string(SmackOptions::MemoryIntrinsicThreshold) +
+        "adding quantifiers.");
 
   s << "procedure " << name << "("
     << "M.dst: [ref] " << type << ", "
@@ -1361,26 +1834,40 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
     s << "  M.ret := M.dst;"
       << "\n";
     for (unsigned offset = 0; offset < length; ++offset)
-      s << "  M.ret[$add.ref(dst," << offset << ")] := "
-        << "M.src[$add.ref(src," << offset << ")];"
+      s << "  M.ret[$add.ref(dst," << ptrOffset(offset) << ")] := "
+        << "M.src[$add.ref(src," << ptrOffset(offset) << ")];"
         << "\n";
     s << "}"
       << "\n";
+
+  } else if (readOverCopy()) {
+    std::string fn = Naming::MEMCPY + ".copy." + type;
+    intrinsicSummary(fn, type,
+                     "D: [ref] " + type + ", S: [ref] " + type +
+                         ", dst: ref, src: ref, len: ref",
+                     "smack.copy.read", "S[$add.ref($sub.ref(src,dst),x)]");
+    std::string app = fn + "(M.dst, M.src, dst, src, len)";
+    if (SmackOptions::MemoryModelImpls)
+      s << "\n{\n  M.ret := " << app << ";\n}\n";
+    else
+      s << ";\nensures M.ret == " << app << ";\n";
 
   } else if (SmackOptions::MemoryModelImpls) {
     s << "\n"
       << "{"
       << "\n";
-    s << "  assume (forall x: ref :: "
+    s << "  assume (forall x: ref :: " << intrinsicQuant("smack.memcpy.write")
       << "$sle.ref.bool(dst,x) && $slt.ref.bool(x,$add.ref(dst,len)) ==> "
       << "M.ret[x] == M.src[$add.ref($sub.ref(src,dst),x)]"
       << ");"
       << "\n";
     s << "  assume (forall x: ref :: "
+      << intrinsicQuant("smack.memcpy.frame.low")
       << "$slt.ref.bool(x,dst) ==> M.ret[x] == M.dst[x]"
       << ");"
       << "\n";
     s << "  assume (forall x: ref :: "
+      << intrinsicQuant("smack.memcpy.frame.high")
       << "$sle.ref.bool($add.ref(dst,len),x) ==> M.ret[x] == M.dst[x]"
       << ");"
       << "\n";
@@ -1390,16 +1877,18 @@ Decl *SmackRep::memcpyProc(std::string type, unsigned length) {
   } else {
     s << ";"
       << "\n";
-    s << "ensures (forall x: ref :: "
+    s << "ensures (forall x: ref :: " << intrinsicQuant("smack.memcpy.write")
       << "$sle.ref.bool(dst,x) && $slt.ref.bool(x,$add.ref(dst,len)) ==> "
       << "M.ret[x] == M.src[$add.ref($sub.ref(src,dst),x)]"
       << ");"
       << "\n";
     s << "ensures (forall x: ref :: "
+      << intrinsicQuant("smack.memcpy.frame.low")
       << "$slt.ref.bool(x,dst) ==> M.ret[x] == M.dst[x]"
       << ");"
       << "\n";
     s << "ensures (forall x: ref :: "
+      << intrinsicQuant("smack.memcpy.frame.high")
       << "$sle.ref.bool($add.ref(dst,len),x) ==> M.ret[x] == M.dst[x]"
       << ");"
       << "\n";
@@ -1411,13 +1900,15 @@ Decl *SmackRep::memsetProc(std::string type, unsigned length) {
   std::stringstream s;
 
   std::string name = Naming::MEMSET + "." + type;
-  bool no_quantifiers = length <= MEMORY_INTRINSIC_THRESHOLD;
+  bool no_quantifiers = length <= SmackOptions::MemoryIntrinsicThreshold;
 
   if (no_quantifiers)
     name = name + "." + std::to_string(length);
-  SmackWarnings::warnInfo(
-      "warning: memory intrinsic length exceeds threshold (" +
-      std::to_string(MEMORY_INTRINSIC_THRESHOLD) + "adding quantifiers.");
+  else
+    SmackWarnings::warnInfo(
+        "warning: memory intrinsic length exceeds threshold (" +
+        std::to_string(SmackOptions::MemoryIntrinsicThreshold) +
+        "adding quantifiers.");
 
   s << "procedure " << name << "("
     << "M: [ref] " << type << ", "
@@ -1435,25 +1926,39 @@ Decl *SmackRep::memsetProc(std::string type, unsigned length) {
     s << "M.ret := M;"
       << "\n";
     for (unsigned offset = 0; offset < length; ++offset)
-      s << "  M.ret[$add.ref(dst," << offset << ")] := val;"
+      s << "  M.ret[$add.ref(dst," << ptrOffset(offset) << ")] := val;"
         << "\n";
     s << "}"
       << "\n";
+
+  } else if (readOverCopy()) {
+    std::string fn = Naming::MEMSET + ".set." + type;
+    intrinsicSummary(fn, type,
+                     "D: [ref] " + type + ", dst: ref, val: " + intType(8) +
+                         ", len: ref",
+                     "smack.set.read", "val");
+    std::string app = fn + "(M, dst, val, len)";
+    if (SmackOptions::MemoryModelImpls)
+      s << "\n{\n  M.ret := " << app << ";\n}\n";
+    else
+      s << ";\nensures M.ret == " << app << ";\n";
 
   } else if (SmackOptions::MemoryModelImpls) {
     s << "\n"
       << "{"
       << "\n";
-    s << "  assume (forall x: ref :: "
+    s << "  assume (forall x: ref :: " << intrinsicQuant("smack.memset.write")
       << "$sle.ref.bool(dst,x) && $slt.ref.bool(x,$add.ref(dst,len)) ==> "
       << "M.ret[x] == val"
       << ");"
       << "\n";
     s << "  assume (forall x: ref :: "
+      << intrinsicQuant("smack.memset.frame.low")
       << "$slt.ref.bool(x,dst) ==> M.ret[x] == M[x]"
       << ");"
       << "\n";
     s << "  assume (forall x: ref :: "
+      << intrinsicQuant("smack.memset.frame.high")
       << "$sle.ref.bool($add.ref(dst,len),x) ==> M.ret[x] == M[x]"
       << ");"
       << "\n";
@@ -1463,16 +1968,18 @@ Decl *SmackRep::memsetProc(std::string type, unsigned length) {
   } else {
     s << ";"
       << "\n";
-    s << "ensures (forall x: ref :: "
+    s << "ensures (forall x: ref :: " << intrinsicQuant("smack.memset.write")
       << "$sle.ref.bool(dst,x) && $slt.ref.bool(x,$add.ref(dst,len)) ==> "
       << "M.ret[x] == val"
       << ");"
       << "\n";
     s << "ensures (forall x: ref :: "
+      << intrinsicQuant("smack.memset.frame.low")
       << "$slt.ref.bool(x,dst) ==> M.ret[x] == M[x]"
       << ");"
       << "\n";
     s << "ensures (forall x: ref :: "
+      << intrinsicQuant("smack.memset.frame.high")
       << "$sle.ref.bool($add.ref(dst,len),x) ==> M.ret[x] == M[x]"
       << ");"
       << "\n";

@@ -4,6 +4,7 @@
 #define DEBUG_TYPE "smack-mod-gen"
 #include "smack/SmackModuleGenerator.h"
 #include "smack/BoogieAst.h"
+#include "smack/DSAWrapper.h"
 #include "smack/Debug.h"
 #include "smack/Naming.h"
 #include "smack/Prelude.h"
@@ -25,6 +26,8 @@ void SmackModuleGenerator::getAnalysisUsage(llvm::AnalysisUsage &AU) const {
   AU.setPreservesAll();
   AU.addRequired<llvm::LoopInfoWrapperPass>();
   AU.addRequired<Regions>();
+  if (SmackOptions::MemorySafety)
+    AU.addRequired<DSAWrapper>();
 }
 
 bool SmackModuleGenerator::runOnModule(llvm::Module &m) {
@@ -37,11 +40,13 @@ void SmackModuleGenerator::generateProgram(llvm::Module &M) {
   Naming naming;
   SmackRep rep(&M.getDataLayout(), &naming, program, &getAnalysis<Regions>());
   std::list<Decl *> &decls = program->getDeclarations();
+  DSAWrapper *DSA =
+      SmackOptions::MemorySafety ? &getAnalysis<DSAWrapper>() : nullptr;
 
   SDEBUG(errs() << "Analyzing globals...\n");
 
   for (auto &G : M.globals()) {
-    auto ds = rep.globalDecl(&G);
+    auto ds = rep.globalDecl(&G, !DSA || DSA->isAccessed(&G));
     decls.insert(decls.end(), ds.begin(), ds.end());
   }
 
@@ -92,14 +97,17 @@ void SmackModuleGenerator::generateProgram(llvm::Module &M) {
     // ... to do below, after memory splitting is determined.
   }
 
+  // NOTE we must do this after instruction generation, since we would not
+  // otherwise know how many regions to declare. It must also come before the
+  // auxiliary declarations are collected: a memory map can have a struct or
+  // array type that no instruction names, and naming it in the prelude is
+  // what adds its datatype declaration.
+  Prelude prelude(rep);
+  program->appendPrelude(prelude.getPrelude());
+
   auto ds = rep.auxiliaryDeclarations();
   decls.insert(decls.end(), ds.begin(), ds.end());
   decls.insert(decls.end(), rep.getInitFuncs());
-
-  // NOTE we must do this after instruction generation, since we would not
-  // otherwise know how many regions to declare.
-  Prelude prelude(rep);
-  program->appendPrelude(prelude.getPrelude());
 
   std::list<Decl *> kill_list;
   for (auto D : *program) {

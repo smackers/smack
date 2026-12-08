@@ -36,6 +36,7 @@ TEST_SMACK=${TEST_SMACK:-1}
 INSTALL_LLVM=${INSTALL_LLVM:-1}
 BUILD_LLVM=${BUILD_LLVM:-0} # LLVM is typically installed from packages (see below)
 BUILD_Z3=${BUILD_Z3:-0} # Z3 is typically installed from binary (see below)
+DOWNLOAD_LLVM=${DOWNLOAD_LLVM:-0} # Set for platforms that package no LLVM 14 (see below)
 
 # Support for more programming languages
 INSTALL_OBJECTIVEC=${INSTALL_OBJECTIVEC:-0}
@@ -62,15 +63,27 @@ source ${SMACK_DIR}/bin/versions
 SMACKENV=${ROOT_DIR}/smack.environment
 WGET="wget --no-verbose"
 NINJA="ninja"
-Z3_DOWNLOAD_LINK="https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION}/z3-${Z3_VERSION}-x64-glibc-2.35.zip"
+Z3_DOWNLOAD_LINK="https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION}/z3-${Z3_VERSION}-x64-glibc-2.39.zip"
+# LLVM's own release binaries, for platforms that package no LLVM 14. 14.0.6 is
+# the version Ubuntu 24.04 packages, and its RHEL 8 build needs only glibc and
+# libstdc++ (the 14.0.0 Ubuntu 18.04 build needs libtinfo5, which recent
+# distributions no longer ship).
+LLVM_DOWNLOAD_LINK="https://github.com/llvm/llvm-project/releases/download/llvmorg-14.0.6/clang+llvm-14.0.6-x86_64-linux-gnu-rhel-8.4.tar.xz"
+# Corral built against the Boogie version above. The archive is self-contained:
+# it brings its own .NET runtime.
+CORRAL_DOWNLOAD_LINK="https://github.com/shaobo-he/corral/releases/download/${CORRAL_VERSION}/${CORRAL_VERSION}-linux-x64.tar.gz"
 
 # Install prefix -- system default is used if left unspecified
 INSTALL_PREFIX=
 CONFIGURE_INSTALL_PREFIX=
 CMAKE_INSTALL_PREFIX=
 
-# Partial list of dependencies; the rest are added depending on the platform
-DEPENDENCIES="git cmake python3-yaml python3-psutil python3-toml unzip wget ninja-build apt-transport-https dotnet-sdk-6.0 libboost-all-dev"
+# Partial list of dependencies; the rest are added depending on the platform.
+# Boost is used header-only, so libboost-dev is enough; libboost-all-dev also
+# pulls in every compiled Boost library and OpenMPI. zlib1g-dev, which came
+# with libboost-all-dev, is what LLVM's CMake package links against.
+DEPENDENCIES="git cmake python3-yaml python3-psutil python3-toml unzip wget ninja-build apt-transport-https dotnet-sdk-10.0 libboost-dev zlib1g-dev"
+DEV_DEPENDENCIES="python3-pip clang-format-${LLVM_SHORT_VERSION}"
 
 shopt -s extglob
 
@@ -200,16 +213,20 @@ linux-opensuse*)
   DEPENDENCIES+=" ncurses-devel"
   ;;
 
-linux-@(ubuntu|neon)-@(16|18|20|22|24)*)
+linux-@(ubuntu|neon)-@(22|24)*)
   if [ ${INSTALL_LLVM} -eq 1 ] ; then
     DEPENDENCIES+=" clang-${LLVM_SHORT_VERSION} llvm-${LLVM_SHORT_VERSION}-dev"
   fi
   ;;
 
-linux---x86_64)
-  BUILD_Z3=1
-  INSTALL_Z3=0
-  NINJA="ninja-build"
+linux-@(ubuntu|neon)-26*)
+  # Ubuntu 26.04 does not package LLVM 14. It comes from LLVM's release
+  # binaries instead (which include clang-format).
+  DEPENDENCIES+=" xz-utils"
+  DEV_DEPENDENCIES="python3-pip"
+  if [ ${INSTALL_LLVM} -eq 1 ] ; then
+    DOWNLOAD_LLVM=1
+  fi
   ;;
 
 *)
@@ -243,28 +260,28 @@ done
 if [ ${INSTALL_DEPENDENCIES} -eq 1 ] ; then
   puts "Installing required packages"
 
+  # The .NET SDK is needed only to install and run Boogie. Skip the package
+  # where a 10.x SDK is already installed, as on CI runner images.
+  if dotnet --list-sdks 2> /dev/null | grep -q '^10\.' ; then
+    DEPENDENCIES=${DEPENDENCIES/ dotnet-sdk-10.0/}
+  fi
+
   case "$distro" in
   linux-opensuse*)
     sudo zypper --non-interactive install ${DEPENDENCIES}
     ;;
 
-  linux-@(ubuntu|neon)-@(1[68]|20|22|24)*)
+  linux-@(ubuntu|neon)-@(22|24|26)*)
     RELEASE_VERSION=$(get-platform-trim "$(lsb_release -r)" | awk -F: '{print $2;}')
     case "$RELEASE_VERSION" in
-    16*)
-      UBUNTU_CODENAME="xenial"
-      ;;
-    18*)
-      UBUNTU_CODENAME="bionic"
-      ;;
-    20*)
-      UBUNTU_CODENAME="focal"
-      ;;
     22*)
       UBUNTU_CODENAME="jammy"
       ;;
     24*)
       UBUNTU_CODENAME="noble"
+      ;;
+    26*)
+      UBUNTU_CODENAME="resolute"
       ;;
     *)
       puts "Release ${RELEASE_VERSION} for ${distro} not supported. Dependencies must be installed manually."
@@ -281,59 +298,24 @@ if [ ${INSTALL_DEPENDENCIES} -eq 1 ] ; then
     # (universe) repositories, and apt.llvm.org has no llvm-toolchain-noble feed
     # for it, so on 24.04 the LLVM packages are installed directly from the Ubuntu
     # archive instead of adding an apt.llvm.org repository (which also avoids the
-    # removed apt-key on noble).
-    if [ ${INSTALL_LLVM} -eq 1 ] && [[ "$RELEASE_VERSION" != 24* ]] ; then
+    # removed apt-key on noble). Ubuntu 26.04 (resolute) packages no LLVM 14 at
+    # all, and neither does apt.llvm.org; it uses LLVM's release binaries (see
+    # DOWNLOAD_LLVM).
+    if [ ${INSTALL_LLVM} -eq 1 ] && [[ "$RELEASE_VERSION" != 2[46]* ]] ; then
       ${WGET} -O - http://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add -
       sudo add-apt-repository "deb http://apt.llvm.org/${UBUNTU_CODENAME}/ llvm-toolchain-${UBUNTU_CODENAME}-${LLVM_SHORT_VERSION} main"
     fi
 
-    # Adding .NET repository for dotnet-sdk-6.0 (required by Boogie and Corral):
-    # - 20.04 and older: use Microsoft's package feed
-    # - 22.04: .NET 6 is available in the default Ubuntu repositories
-    # - 24.04: .NET 6 is neither in the Ubuntu archive nor Microsoft's feed
-    #   (Microsoft stopped publishing to packages.microsoft.com for 24.04), so
-    #   use Canonical's dotnet backports PPA
-    if [[ "$RELEASE_VERSION" == 24* ]]; then
+    # The .NET 10 SDK installs and runs Boogie. Ubuntu 24.04 and 26.04 package
+    # it; on 22.04 it comes from Canonical's dotnet backports PPA.
+    if [[ "$RELEASE_VERSION" == 22* ]] && [[ "$DEPENDENCIES" == *dotnet-sdk-10.0* ]]; then
       sudo add-apt-repository -y ppa:dotnet/backports
-    elif [[ "$RELEASE_VERSION" != 22* ]]; then
-      ${WGET} -q https://packages.microsoft.com/config/ubuntu/${RELEASE_VERSION}/packages-microsoft-prod.deb -O packages-microsoft-prod.deb
-      sudo DEBIAN_FRONTEND=noninteractive dpkg -i --force-confdef --force-confold packages-microsoft-prod.deb
-      rm -f packages-microsoft-prod.deb
-      sudo apt-get update
     fi
 
+    # Refresh the package index: a stale one (as on CI runner images) names
+    # package versions the mirrors no longer carry.
+    sudo apt-get update
     sudo apt-get install -y ${DEPENDENCIES}
-    ;;
-
-
-  linux---x86_64)
-    sudo yum -y install ninja-build
-    sudo rpm -U https://packages.microsoft.com/config/centos/7/packages-microsoft-prod.rpm
-    sudo yum -y install dotnet-sdk-6.0
-    sudo pip3 install pyyaml psutil toml --break-system-packages || sudo pip3 install pyyaml psutil toml
-
-    mkdir -p ${DEPS_DIR}
-    cd ${DEPS_DIR}
-    ${WGET} https://github.com/Kitware/CMake/releases/download/v3.26.0/cmake-3.26.0-linux-x86_64.sh
-    chmod u+x cmake-3.26.0-linux-x86_64.sh
-    sudo ./cmake-3.26.0-linux-x86_64.sh --prefix=/usr/local/ --exclude-subdir
-
-    ${WGET} https://boostorg.jfrog.io/artifactory/main/release/1.81.0/source/boost_1_81_0.tar.gz
-    tar -xzvf boost_1_81_0.tar.gz
-    cd boost_1_81_0
-    ./bootstrap.sh
-    sudo ./b2 install --with=all
-    cd ..
-
-    mkdir -p ${LLVM_DIR}
-    ${WGET} https://github.com/llvm/llvm-project/releases/download/llvmorg-12.0.1/clang+llvm-12.0.1-x86_64-linux-gnu-ubuntu-16.04.tar.xz
-    tar -C ${LLVM_DIR} -xvf clang+llvm-12.0.1-x86_64-linux-gnu-ubuntu-16.04.tar.xz --strip 1
-    sudo update-alternatives --install ${LLVM_DIR}/bin/clang++-${LLVM_SHORT_VERSION} clang++-${LLVM_SHORT_VERSION} ${LLVM_DIR}/bin/clang++ 30
-    sudo update-alternatives --install ${LLVM_DIR}/bin/llvm-config-${LLVM_SHORT_VERSION} llvm-config-${LLVM_SHORT_VERSION} ${LLVM_DIR}/bin/llvm-config 30
-    sudo update-alternatives --install ${LLVM_DIR}/bin/llvm-link-${LLVM_SHORT_VERSION} llvm-link-${LLVM_SHORT_VERSION} ${LLVM_DIR}/bin/llvm-link 30
-    sudo update-alternatives --install ${LLVM_DIR}/bin/llvm-dis-${LLVM_SHORT_VERSION} llvm-dis-${LLVM_SHORT_VERSION} ${LLVM_DIR}/bin/llvm-dis 30
-    export PATH="${LLVM_DIR}/bin:$PATH"
-    echo export PATH=\"${LLVM_DIR}/bin:\$PATH\" >> ${SMACKENV}
     ;;
 
   *)
@@ -383,6 +365,29 @@ if [ ${BUILD_LLVM} -eq 1 ] ; then
 fi
 
 
+if [ ${DOWNLOAD_LLVM} -eq 1 ] ; then
+  if [ ! -e "${LLVM_DIR}/bin/llvm-config-${LLVM_SHORT_VERSION}" ] ; then
+    puts "Installing LLVM release binaries"
+    mkdir -p ${LLVM_DIR}
+    ${WGET} ${LLVM_DOWNLOAD_LINK} -O ${DEPS_DIR}/llvm-downloaded.tar.xz
+    tar -C ${LLVM_DIR} -xf ${DEPS_DIR}/llvm-downloaded.tar.xz --strip-components 1
+    rm -f ${DEPS_DIR}/llvm-downloaded.tar.xz
+
+    # SMACK calls the LLVM tools by their versioned names, as distributions
+    # package them; of those, the release has only clang-14. The llvm-config
+    # link goes last because its presence marks a complete installation.
+    for tool in clang++ clang-format llvm-as llvm-dis llvm-link llvm-config ; do
+      ln -sf ${tool} ${LLVM_DIR}/bin/${tool}-${LLVM_SHORT_VERSION}
+    done
+    puts "Installed LLVM release binaries"
+  else
+    puts "LLVM release binaries already installed"
+  fi
+  export PATH="${LLVM_DIR}/bin:$PATH"
+  echo export PATH=\"${LLVM_DIR}/bin:\$PATH\" >> ${SMACKENV}
+fi
+
+
 if [ ${INSTALL_OBJECTIVEC} -eq 1 ] ; then
   puts "Installing Objective-C"
   # The version numbers here will have to change by OS
@@ -407,9 +412,9 @@ if [ ${BUILD_Z3} -eq 1 ] ; then
   puts "Building Z3"
   mkdir -p ${Z3_DIR}
   cd ${Z3_DIR}
-  ${WGET} https://github.com/Z3Prover/z3/archive/refs/tags/z3-4.12.1.zip
-  unzip z3-4.12.1.zip
-  cd z3-z3-4.12.1
+  ${WGET} https://github.com/Z3Prover/z3/archive/refs/tags/z3-${Z3_VERSION}.zip
+  unzip z3-${Z3_VERSION}.zip
+  cd z3-z3-${Z3_VERSION}
   python scripts/mk_make.py
   cd build
   make -j$(nproc)
@@ -480,20 +485,24 @@ if [ ${INSTALL_BOOGIE} -eq 1 ] ; then
     puts "Boogie already installed"
   fi
   echo export PATH=\"${BOOGIE_DIR}:\$PATH\" >> ${SMACKENV}
+  # Boogie is built for .NET 8; this lets it run on the .NET 10 that the
+  # platform installs.
+  echo export DOTNET_ROLL_FORWARD=Major >> ${SMACKENV}
 fi
 
 
 if [ ${INSTALL_CORRAL} -eq 1 ] ; then
   if [ ! -d "$CORRAL_DIR" ] ; then
     puts "Installing Corral"
-    # Hacky fix that pipes "dummy" into stdin for dotnet bug https://github.com/dotnet/sdk/issues/8050
-    dotnet tool install Corral --tool-path ${CORRAL_DIR} --version ${CORRAL_VERSION} <<< "dummy"
+    mkdir -p ${CORRAL_DIR}
+    ${WGET} ${CORRAL_DOWNLOAD_LINK} -O ${DEPS_DIR}/corral-downloaded.tar.gz
+    tar -C ${CORRAL_DIR} -xzf ${DEPS_DIR}/corral-downloaded.tar.gz --strip-components 1
+    rm -f ${DEPS_DIR}/corral-downloaded.tar.gz
     puts "Installed Corral"
   else
     puts "Corral already installed"
   fi
   echo export PATH=\"${CORRAL_DIR}:\$PATH\" >> ${SMACKENV}
-  echo export DOTNET_ROLL_FORWARD=Major >> ${SMACKENV}
 fi
 
 
@@ -539,7 +548,7 @@ fi
 
 
 if [ ${INSTALL_DEV_DEPENDENCIES} -eq 1 ] ; then
-  sudo apt-get install -y python3-pip clang-format-${LLVM_SHORT_VERSION}
+  sudo apt-get install -y ${DEV_DEPENDENCIES}
   sudo pip3 install -U flake8 --break-system-packages || sudo pip3 install -U flake8
   if [ "${GITHUB_ACTIONS}" = "true" ] ; then
     exit 0

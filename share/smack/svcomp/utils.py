@@ -14,8 +14,9 @@ def svcomp_frontend(input_file, args):
   # enable static LLVM unroll pass
   args.static_unroll = True
 
-  # attempt to rewrite bitwise ops into provided models
-  args.rewrite_bitwise_ops = True
+  # if the user asks for inlining (--inline-funcs), keep reach_error out of it:
+  # replace_reach_error looks for the calls to it in the generated Boogie
+  args.no_inline = getattr(args, 'no_inline', []) + ['reach_error']
 
   # Modeling of strings must be turned on by default
   args.strings = True
@@ -84,8 +85,8 @@ def verify_bpl_svcomp(args):
   corral_command += [args.bpl_file]
   corral_command += ["/tryCTrace", "/noTraceOnDisk", "/printDataValues:1"]
   corral_command += ["/useProverEvaluate", "/cex:1"]
-  corral_command += ["/bopt:proverOpt:O:smt.qi.eager_threshold=100"]
-  corral_command += ["/bopt:proverOpt:O:smt.arith.solver=2"]
+  # smt.qi.eager_threshold and smt.arith.solver overrides were dropped here for
+  # the same reasons as in smack.top.verify_bpl; see the comment there.
   corral_command += ["/timeLimit:%s" % time_limit]
   corral_command += ["/v:1"]
   corral_command += ["/recursionBound:65536"]

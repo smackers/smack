@@ -85,6 +85,12 @@ bool DSAWrapper::isMemOpd(const seadsa::Node *n) {
   return memOpds.count(n) > 0;
 }
 
+bool DSAWrapper::isAccessed(const Value *V) {
+  auto node = getNode(V);
+  assert(node && "Global values should have nodes.");
+  return node->isRead() || node->isModified();
+}
+
 bool DSAWrapper::isRead(const Value *V) {
   auto node = getNode(V);
   assert(node && "Global values should have nodes.");
@@ -93,7 +99,7 @@ bool DSAWrapper::isRead(const Value *V) {
 
 unsigned DSAWrapper::getPointedTypeSize(const Value *v) {
   if (llvm::PointerType *t = llvm::dyn_cast<llvm::PointerType>(v->getType())) {
-    llvm::Type *pointedType = t->getElementType();
+    llvm::Type *pointedType = t->getPointerElementType();
     if (pointedType->isSized())
       return dataLayout->getTypeStoreSize(pointedType);
     else
