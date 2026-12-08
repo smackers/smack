@@ -27,7 +27,7 @@ See below for system requirements, installation, usage, and everything else.
 
 *We are very interested in your experience using SMACK. Please do contact
 [Zvonimir](mailto:zvonimir@cs.utah.edu), [Michael](mailto:michael.emmi@gmail.com), or
-[Shaobo](mailto:shaobohe@baidu.com) with any possible feedback.*
+[Shaobo](mailto:shaobo@cs.utah.edu) with any possible feedback.*
 
 
 ### Support
@@ -38,7 +38,7 @@ See below for system requirements, installation, usage, and everything else.
 
 * As a last resort, send mail to 
   [Michael](mailto:michael.emmi@gmail.com), [Zvonimir](mailto:zvonimir@cs.utah.edu),
-  and [Shaobo](mailto:shaobohe@baidu.com).
+  and [Shaobo](mailto:shaobo@cs.utah.edu).
 
 * To stay informed about updates, you can watch SMACK's Github page.
 
