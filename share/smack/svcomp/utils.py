@@ -99,6 +99,9 @@ def verify_bpl_svcomp(args):
   corral_command += ["/timeLimit:%s" % time_limit]
   corral_command += ["/v:1"]
   corral_command += ["/recursionBound:65536"]
+  # track the allocation counter from the start instead of leaving it to
+  # refinement
+  corral_command += ["/track:$CurrAddr"]
 
   verifier_output = smack.top.try_command(corral_command, timeout=time_limit)
   result = smack.top.verification_result(verifier_output, 'corral')
