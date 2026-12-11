@@ -14,8 +14,17 @@ def svcomp_frontend(input_file, args):
   # enable static LLVM unroll pass
   args.static_unroll = True
 
-  # if the user asks for inlining (--inline-funcs), keep reach_error out of it:
-  # replace_reach_error looks for the calls to it in the generated Boogie
+  # translation options that are on in SVCOMP mode
+  args.rewrite_bitwise_ops = True
+  args.lower_varargs = True
+  args.summarize_loops = True
+  args.zero_init_lambdas = True
+  # inlining cannot be combined with --modular or --checked-functions
+  if not (args.modular or args.checked_functions):
+    args.inline_funcs = True
+
+  # keep reach_error out of inlining: replace_reach_error looks for the calls
+  # to it in the generated Boogie
   args.no_inline = getattr(args, 'no_inline', []) + ['reach_error']
 
   # Modeling of strings must be turned on by default
@@ -90,7 +99,6 @@ def verify_bpl_svcomp(args):
   corral_command += ["/timeLimit:%s" % time_limit]
   corral_command += ["/v:1"]
   corral_command += ["/recursionBound:65536"]
-  corral_command += ["/trackAllVars"]
 
   verifier_output = smack.top.try_command(corral_command, timeout=time_limit)
   result = smack.top.verification_result(verifier_output, 'corral')
@@ -107,6 +115,9 @@ def verify_bpl_svcomp(args):
     heurTrace += "Determining result based on how far we unrolled.\n"
     # If we managed to unroll more than loopUnrollBar times, then return verified
     # First remove exhausted loop bounds generated during max static loop bound computation
+    # Corral prints 'Verifying program while tracking' each time it starts
+    # over with more variables tracked; only the bounds exhausted after the
+    # last one count
     unrollMax = 0
     if 'Verifying program while tracking' in verifier_output:
       verifier_output = re.sub(re.compile('.*Verifying program while tracking', re.DOTALL),
