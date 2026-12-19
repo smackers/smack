@@ -219,9 +219,9 @@ def inlined_procedures():
 
 
 def always_inlined_procedures():
-    """Small library procedures that Corral inlines at every call, instead of
-    only when a counterexample goes through the call. free_ is the Boogie name
-    of free."""
+    """Small library procedures that are inlined at every call. Without the
+    mark, Corral inlines a call only when a counterexample goes through it.
+    free_ is the Boogie name of free."""
     return [
         'free_',
         '__VERIFIER_atomic_begin',
@@ -884,7 +884,7 @@ def procedure_annotation(name, args):
         return "{:inline 1}"
     elif (not args.modular) and args.verifier == 'boogie':
         return ("{:inline %s}" % args.unroll)
-    elif (not args.modular) and name in always_inlined_procedures():
+    elif name in always_inlined_procedures():
         return "{:inline 1}"
     else:
         return ""
