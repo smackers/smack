@@ -1877,10 +1877,10 @@ void FpOpGen::generate(std::stringstream &s) const {
     // var $rmode: rmode;
     s << Decl::variable(Naming::RMODE_VAR, getRMODETypeName());
   } else {
-    // uninterpreted floating-point type constructor
-    // function $fp(ipart:int, fpart:int, epart:int) returns (float);
-    s << Decl::function("$fp",
-                        {{"ipart", "int"}, {"fpart", "int"}, {"epart", "int"}},
+    // uninterpreted floating-point constants: the bits of the constant and
+    // their number
+    // function $fp(bits:int, width:int) returns (float);
+    s << Decl::function("$fp", {{"bits", "int"}, {"width", "int"}},
                         getFpTypeName(0), nullptr, {})
       << "\n";
   }
