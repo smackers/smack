@@ -238,6 +238,7 @@ public:
   const Stmt *inverseFPCastAssume(const llvm::Value *src,
                                   const llvm::Type *destType);
   const Stmt *inverseFPCastAssume(const llvm::StoreInst *si);
+  const Stmt *inverseFPCast(const llvm::Value *src, const llvm::Type *destType);
 
   // used in SmackModuleGenerator
   std::list<Decl *> globalDecl(const llvm::GlobalValue *g,

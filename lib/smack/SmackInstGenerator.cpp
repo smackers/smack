@@ -9,6 +9,7 @@
 #include "smack/SmackOptions.h"
 #include "smack/SmackRep.h"
 #include "smack/VectorOperations.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/IR/DataLayout.h"
@@ -996,6 +997,23 @@ void SmackInstGenerator::visitCastInst(llvm::CastInst &I) {
     E = rep->cast(&I);
   }
   emit(Stmt::assign(rep->expr(&I), E));
+  // Without --float the conversion of a floating-point value to an integer
+  // is an uninterpreted function. Its result is in the integer type's range.
+  if ((I.getOpcode() == Instruction::FPToUI ||
+       I.getOpcode() == Instruction::FPToSI) &&
+      !SmackOptions::FloatEnabled && !SmackOptions::BitPrecise &&
+      I.getType()->isIntegerTy() && I.getType()->getIntegerBitWidth() > 1) {
+    unsigned width = I.getType()->getIntegerBitWidth();
+    bool isSigned = I.getOpcode() == Instruction::FPToSI;
+    std::string limit = llvm::toString(
+        APInt::getOneBitSet(width + 1, isSigned ? width - 1 : width), 10,
+        false);
+    auto low = isSigned ? Expr::lit("-" + limit, 0) : Expr::lit(0ull);
+    auto result = rep->expr(&I);
+    emit(Stmt::assume(
+        Expr::and_(new BinExpr(BinExpr::Lte, low, result),
+                   new BinExpr(BinExpr::Lt, result, Expr::lit(limit, 0)))));
+  }
   rememberCastSourceExpr(I);
 
   if (I.getOpcode() == Instruction::BitCast) {

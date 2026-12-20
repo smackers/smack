@@ -876,24 +876,23 @@ const Expr *SmackRep::lit(const llvm::Value *v, bool isUnsigned,
       return Expr::lit(API.isNegative(), hexSig, std::string(finalExpStr),
                        sigSize, expSize);
     } else {
-      const APFloat APF = CFP->getValueAPF();
-      std::string str;
-      raw_string_ostream ss(str);
-      ss << *CFP;
-      std::istringstream iss(str);
-      std::string float_type;
-      long long integerPart, fractionalPart, exponentPart;
-      char point, sign, exponent;
-      iss >> float_type;
-      iss >> integerPart;
-      iss >> point;
-      iss >> fractionalPart;
-      iss >> sign;
-      iss >> exponent;
-      iss >> exponentPart;
-
-      return Expr::fn("$fp", Expr::lit(integerPart), Expr::lit(fractionalPart),
-                      Expr::lit(exponentPart));
+      // Floating-point values are uninterpreted here. A constant is written
+      // with its bits and their number, which no other constant shares.
+      const APInt bits = CFP->getValueAPF().bitcastToAPInt();
+      std::string value = llvm::toString(bits, 10, false);
+      const Expr *c =
+          Expr::fn("$fp", Expr::lit(value, 0),
+                   Expr::lit((unsigned long long)bits.getBitWidth()));
+      // A constant other than NaN is equal to itself.
+      if (!CFP->isNaN()) {
+        std::string eq = opName(Naming::CMPINST_TABLE.at(CmpInst::FCMP_OEQ),
+                                {CFP->getType()}) +
+                         ".bool";
+        addAuxiliaryDeclaration(Decl::axiom(
+            Expr::fn(eq, c, c),
+            "$fp.eq." + value + "." + std::to_string(bits.getBitWidth())));
+      }
+      return c;
     }
 
   } else if (llvm::isa<ConstantPointerNull>(v))
@@ -1537,6 +1536,11 @@ const Stmt *SmackRep::inverseFPCastAssume(const Value *src,
   if (!(srcType->isFloatingPointTy() && destType->isIntegerTy())) {
     return nullptr;
   }
+  return inverseFPCast(src, destType);
+}
+
+// assume $bitcast.<int>.<fp>($bitcast.<fp>.<int>(src)) == src
+const Stmt *SmackRep::inverseFPCast(const Value *src, const Type *destType) {
   std::string fn = Naming::INSTRUCTION_TABLE.at(Instruction::BitCast);
   const Expr *srcExpr = expr(src);
   const Expr *castFPToInt =
@@ -1550,8 +1554,22 @@ const Stmt *SmackRep::inverseFPCastAssume(const StoreInst *si) {
   const Value *P = si->getPointerOperand();
   const Type *T = si->getValueOperand()->getType();
   unsigned R = regions->idx(P);
-  if (!T->isFloatingPointTy() || !regions->get(R).bytewiseAccess() ||
-      regions->get(R).isSingleton()) {
+  if (!T->isFloatingPointTy() || regions->get(R).isSingleton()) {
+    return nullptr;
+  }
+  if (!SmackOptions::BitPrecise) {
+    // With the integer encoding a floating-point value stored in a region
+    // of integers goes through the same pair of casts ($store.unsafe and
+    // $load.unsafe): to an integer of its width with --float, to a byte
+    // without.
+    if (!isUnsafeFloatAccess(T, regions->get(R).getType()))
+      return nullptr;
+    unsigned width =
+        SmackOptions::FloatEnabled ? T->getPrimitiveSizeInBits() : 8;
+    return inverseFPCast(si->getValueOperand(),
+                         Type::getIntNTy(T->getContext(), width));
+  }
+  if (!regions->get(R).bytewiseAccess()) {
     return nullptr;
   }
   return inverseFPCastAssume(
