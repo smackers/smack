@@ -15,6 +15,7 @@
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/GetElementPtrTypeIterator.h"
+#include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/InstVisitor.h"
 #include "llvm/Support/GraphWriter.h"
@@ -1036,10 +1037,47 @@ void SmackInstGenerator::visitSelectInst(llvm::SelectInst &i) {
   emit(Stmt::assign(Expr::id(x), rep->select(&i)));
 }
 
+// An inline asm call with an empty template runs no instruction, so a result
+// tied to an input is that input: C's `asm("" : "+r"(x))`, which LLVM writes
+// with the constraints "=r,0". Returns that input, or null for any other call.
+static const Value *emptyAsmResult(const llvm::CallInst &ci) {
+  auto ia = cast<InlineAsm>(ci.getCalledOperand());
+  if (!ia->getAsmString().empty() || ci.getType()->isVoidTy() ||
+      ci.getType()->isStructTy())
+    return nullptr;
+  auto constraints = ia->ParseConstraints();
+  int tied = -1;
+  for (auto &c : constraints) {
+    if (c.Type == InlineAsm::isOutput && !c.isIndirect) {
+      tied = c.MatchingInput;
+      break;
+    }
+  }
+  // the call's operands are the inputs and the indirect outputs, in order
+  unsigned operand = 0;
+  for (int i = 0; i < (int)constraints.size() && i <= tied; ++i) {
+    auto &c = constraints[i];
+    bool hasOperand = c.Type == InlineAsm::isInput ||
+                      (c.Type == InlineAsm::isOutput && c.isIndirect);
+    if (i == tied)
+      return hasOperand && operand < ci.arg_size() &&
+                     ci.getArgOperand(operand)->getType() == ci.getType()
+                 ? ci.getArgOperand(operand)
+                 : nullptr;
+    if (hasOperand)
+      ++operand;
+  }
+  return nullptr;
+}
+
 void SmackInstGenerator::visitCallInst(llvm::CallInst &ci) {
   processInstruction(ci);
 
   if (ci.isInlineAsm()) {
+    if (auto value = emptyAsmResult(ci)) {
+      emit(Stmt::assign(rep->expr(&ci), rep->expr(value)));
+      return;
+    }
     SmackWarnings::warnApproximate("inline asm call " + i2s(ci), currBlock,
                                    &ci);
     emit(Stmt::skip());
