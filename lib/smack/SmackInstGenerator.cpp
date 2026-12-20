@@ -9,6 +9,7 @@
 #include "smack/SmackOptions.h"
 #include "smack/SmackRep.h"
 #include "smack/VectorOperations.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/IR/DataLayout.h"
@@ -1449,6 +1450,38 @@ void SmackInstGenerator::visitIntrinsicInst(llvm::IntrinsicInst &ii) {
     return body;
   };
 
+  // Swap the bytes: extracts and concatenations of a bit-vector, or with the
+  // integer encoding each byte taken with division and remainder
+  static const auto bswapModel = conditionalModel(
+      [this](CallInst *ci) {
+        Value *arg = ci->getArgOperand(0);
+        if (SmackOptions::BitPrecise) {
+          emit(Stmt::assign(rep->expr(ci), bswap(arg)));
+          return;
+        }
+        auto width = arg->getType()->getIntegerBitWidth();
+        auto var = rep->expr(arg);
+        auto type = rep->type(arg->getType());
+        auto pow2 = [](unsigned n) {
+          return Expr::lit(
+              llvm::toString(APInt::getOneBitSet(n + 1, n), 10, false), 0);
+        };
+        const Expr *body = nullptr;
+        for (unsigned i = 0; i < width; i += 8) {
+          // the byte at bit i moves to bit width - 8 - i
+          auto byte = Expr::fn(
+              indexedName("$urem", {type}),
+              Expr::fn(indexedName("$udiv", {type}), var, pow2(i)), pow2(8));
+          auto moved =
+              Expr::fn(indexedName("$mul", {type}), byte, pow2(width - 8 - i));
+          body =
+              body ? Expr::fn(indexedName("$add", {type}), body, moved) : moved;
+        }
+        emit(Stmt::assign(rep->expr(ci), body));
+      },
+      {&SmackOptions::BitPrecise, &SmackOptions::RewriteBitwiseOps},
+      SmackWarnings::FlagRelation::Or);
+
   // Count leading zeros
   static const auto ctlz = conditionalModel(
       [this](CallInst *ci) {
@@ -1642,7 +1675,7 @@ void SmackInstGenerator::visitIntrinsicInst(llvm::IntrinsicInst &ii) {
       stmtMap{
           {llvm::Intrinsic::assume, assume},
           {llvm::Intrinsic::bitreverse, assignBvExpr(bitreverse)},
-          {llvm::Intrinsic::bswap, assignBvExpr(bswap)},
+          {llvm::Intrinsic::bswap, bswapModel},
           {llvm::Intrinsic::convert_from_fp16, f16UpCast},
           {llvm::Intrinsic::convert_to_fp16, f16DownCast},
           {llvm::Intrinsic::ctlz, ctlz},
