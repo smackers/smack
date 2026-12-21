@@ -38,6 +38,7 @@ public:
   static const llvm::cl::opt<bool> MemoryIntrinsicTriggers;
   static const llvm::cl::opt<bool> MemoryIntrinsicSummaries;
   static const llvm::cl::opt<bool> ZeroInitLambdas;
+  static const llvm::cl::opt<bool> StaticInitAssumptions;
   static const llvm::cl::opt<bool> SummarizeLoops;
   static const llvm::cl::opt<unsigned> UnrollBound;
   static const llvm::cl::opt<LLVMAssumeType> LLVMAssumes;

@@ -115,6 +115,12 @@ const llvm::cl::opt<bool> SmackOptions::ZeroInitLambdas(
                    "zero elements that globals have in one memory region with "
                    "one lambda assignment instead of one store per element"));
 
+const llvm::cl::opt<bool> SmackOptions::StaticInitAssumptions(
+    "static-init-assumptions",
+    llvm::cl::desc("In static initialization, state the integer and pointer "
+                   "values of globals as assumptions about the initial memory "
+                   "instead of storing them"));
+
 const llvm::cl::opt<bool> SmackOptions::SummarizeLoops(
     "summarize-loops",
     llvm::cl::desc("Replace a loop that fills or copies a block of memory "

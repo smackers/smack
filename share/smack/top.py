@@ -442,6 +442,12 @@ def arguments():
                 lambda assignment instead of one store per element''')
 
     translate_group.add_argument(
+        '--static-init-assumptions', action='store_true', default=False,
+        help='''in static initialization, state the integer and pointer values
+                of globals as assumptions about the initial memory instead of
+                storing them''')
+
+    translate_group.add_argument(
         '--summarize-loops', action='store_true', default=False,
         help='''replace a loop that fills or copies a block of memory with
                 one lambda assignment''')
@@ -847,6 +853,8 @@ def llvm_to_bpl(args):
         cmd += ['-memory-intrinsic-summaries']
     if args.zero_init_lambdas:
         cmd += ['-zero-init-lambdas']
+    if args.static_init_assumptions:
+        cmd += ['-static-init-assumptions']
     if args.summarize_loops:
         cmd += ['-summarize-loops']
     if args.no_memory_splitting:

@@ -78,9 +78,15 @@ private:
   typedef std::pair<const llvm::GlobalVariable *, unsigned> InitTarget;
   std::map<unsigned, std::vector<SmackRep::ZeroRun>> zeroFills;
   std::set<const llvm::StoreInst *> zeroFilled;
-  bool zeroFillsPlanned = false;
   void planZeroFills(const llvm::Function &F);
-  bool zeroInitialized(llvm::StoreInst &si);
+
+  // --static-init-assumptions, in __SMACK_static_init: the stores whose values
+  // are stated as assumptions about the initial memory.
+  std::set<const llvm::StoreInst *> initAssumed;
+  void planInitAssumptions(const llvm::Function &F);
+
+  bool staticInitPlanned = false;
+  bool replacedStaticInit(llvm::StoreInst &si);
 
 public:
   void emit(const Stmt *s);

@@ -189,14 +189,16 @@ public:
   const Stmt *call(llvm::Function *f, const llvm::User &u);
   std::string code(llvm::CallInst &ci);
 
-  // A store of __SMACK_static_init (--zero-init-lambdas): the bytes
-  // [begin, end) of `global` that it initializes in memory region `region`.
+  // A store of __SMACK_static_init (--zero-init-lambdas and
+  // --static-init-assumptions): the bytes [begin, end) of `global` that it
+  // initializes in memory region `region`.
   struct InitStore {
     const llvm::GlobalVariable *global;
     unsigned region;
     unsigned long long begin, end;
-    bool zero;    // writes the zero that a fill of the region writes
-    bool partial; // writes the first address of its bytes only
+    bool zero;      // writes the zero that a fill of the region writes
+    bool partial;   // writes the first address of its bytes only
+    bool assumable; // assuming that a load returns the value fixes the bytes
   };
 
   // A run of zeros that a fill writes (--zero-init-lambdas): `length` bytes

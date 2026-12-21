@@ -874,7 +874,8 @@ void SmackInstGenerator::planZeroFills(const llvm::Function &F) {
       run.begin = run.zeros.empty() ? S.begin : std::min(run.begin, S.begin);
       run.end = run.zeros.empty() ? S.end : std::max(run.end, S.end);
       run.zeros.push_back(si);
-    } else if (S.partial) {
+    } else if (S.partial || SmackOptions::StaticInitAssumptions) {
+      // A fill covers no value that is stated as an assumption instead.
       close(target, run);
     }
   }
@@ -882,31 +883,98 @@ void SmackInstGenerator::planZeroFills(const llvm::Function &F) {
     close(run.first, run.second);
 }
 
-// Emits the fill of a memory region before the first store the initializer
-// makes to it. Returns whether `si` is a zero store that the fill replaces.
-bool SmackInstGenerator::zeroInitialized(llvm::StoreInst &si) {
+// Finds the stores of the initializer that can be stated as assumptions about
+// the memory the program starts with. That memory is arbitrary, and
+// $initialize runs the initializer before anything else, so assuming a value
+// has the effect of storing it, as long as the initializer writes the bytes of
+// that value only once and is itself run only once.
+void SmackInstGenerator::planInitAssumptions(const llvm::Function &F) {
+  // An entry point that the program calls runs the initializer again, on memory
+  // that is not arbitrary any more.
+  for (const llvm::Function &G : *F.getParent())
+    if (G.hasName() && SmackOptions::isEntryPoint(G.getName()) &&
+        !G.use_empty())
+      return;
+
+  struct Write {
+    unsigned long long begin, end;
+    const llvm::StoreInst *si; // null if it cannot be an assumption
+  };
+  std::map<InitTarget, std::vector<Write>> writes;
+  for (const auto &fill : zeroFills)
+    for (const SmackRep::ZeroRun &run : fill.second)
+      writes[InitTarget(run.global, fill.first)].push_back(
+          {run.offset, run.offset + run.length, nullptr});
+
+  std::set<std::string> unknown; // maps with a store at an unknown place
+  for (const llvm::Instruction &I : llvm::instructions(F)) {
+    auto *si = llvm::dyn_cast<llvm::StoreInst>(&I);
+    if (!si) {
+      if (I.mayWriteToMemory())
+        return;
+      continue;
+    }
+    SmackRep::InitStore S;
+    if (!rep->initStore(*si, S))
+      unknown.insert(rep->memPath(si->getPointerOperand()));
+    else if (!zeroFilled.count(si))
+      writes[InitTarget(S.global, S.region)].push_back(
+          {S.begin, S.end, S.assumable ? si : nullptr});
+  }
+
+  for (auto &target : writes) {
+    std::vector<Write> &ws = target.second;
+    std::sort(ws.begin(), ws.end(),
+              [](const Write &a, const Write &b) { return a.begin < b.begin; });
+    unsigned long long end = 0; // of the writes so far
+    for (size_t i = 0; i < ws.size(); ++i) {
+      const Write &w = ws[i];
+      const bool alone =
+          end <= w.begin && (i + 1 == ws.size() || w.end <= ws[i + 1].begin);
+      end = std::max(end, w.end);
+      if (w.si && alone &&
+          !unknown.count(rep->memPath(w.si->getPointerOperand())))
+        initAssumed.insert(w.si);
+    }
+  }
+}
+
+// Emits what replaces stores of the static initializer: all assumptions about
+// the initial memory before its first store, and the fill of a memory region
+// before its first store to that region. Returns whether `si` is replaced.
+bool SmackInstGenerator::replacedStaticInit(llvm::StoreInst &si) {
   const llvm::Function *F = si.getFunction();
-  if (!SmackOptions::ZeroInitLambdas ||
-      F->getName() != Naming::STATIC_INIT_PROC)
+  if (F->getName() != Naming::STATIC_INIT_PROC)
     return false;
-  if (!zeroFillsPlanned) {
-    planZeroFills(*F);
-    zeroFillsPlanned = true;
+  if (!staticInitPlanned) {
+    staticInitPlanned = true;
+    if (SmackOptions::ZeroInitLambdas)
+      planZeroFills(*F);
+    if (SmackOptions::StaticInitAssumptions)
+      planInitAssumptions(*F);
+    for (const llvm::Instruction &I : llvm::instructions(*F)) {
+      auto *assumed = llvm::dyn_cast<llvm::StoreInst>(&I);
+      if (assumed && initAssumed.count(assumed))
+        emit(Stmt::assume(Expr::eq(
+            rep->load(assumed->getPointerOperand()),
+            rep->expr(
+                assumed->getValueOperand()->stripPointerCastsAndAliases()))));
+    }
   }
   SmackRep::InitStore S;
-  if (rep->initStore(si, S)) {
+  if (!zeroFills.empty() && rep->initStore(si, S)) {
     auto fill = zeroFills.find(S.region);
     if (fill != zeroFills.end()) {
       emit(rep->zeroFill(S.region, fill->second));
       zeroFills.erase(fill);
     }
   }
-  return zeroFilled.count(&si);
+  return zeroFilled.count(&si) || initAssumed.count(&si);
 }
 
 void SmackInstGenerator::visitStoreInst(llvm::StoreInst &si) {
   processInstruction(si);
-  const bool filled = zeroInitialized(si);
+  const bool replaced = replacedStaticInit(si);
   const llvm::Value *P = si.getPointerOperand();
   const llvm::Value *V = si.getValueOperand()->stripPointerCastsAndAliases();
   assert(!V->getType()->isAggregateType() && "Unexpected store value.");
@@ -916,7 +984,7 @@ void SmackInstGenerator::visitStoreInst(llvm::StoreInst &si) {
     auto M = Expr::id(rep->memPath(P));
     auto E = Expr::fn(D->getName(), {M, rep->expr(P), rep->expr(V)});
     emit(Stmt::assign(M, E));
-  } else if (!filled) {
+  } else if (!replaced) {
     emit(rep->store(P, V));
     if (const Stmt *inverseAssume = rep->inverseFPCastAssume(&si)) {
       emit(inverseAssume);

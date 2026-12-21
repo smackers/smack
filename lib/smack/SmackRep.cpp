@@ -467,6 +467,13 @@ bool SmackRep::initStore(const llvm::StoreInst &si, InitStore &S) {
   else
     S.zero = null || zeroInt;
   S.partial = !SmackOptions::BitPrecise && !T && size > 1;
+  // An integer of whole bytes, or a pointer that is not split into bytes.
+  const Type *VT = V->getType();
+  S.assumable =
+      isa<Constant>(V) && !isa<UndefValue>(V->stripPointerCastsAndAliases()) &&
+      (VT->isIntegerTy()
+           ? VT->getIntegerBitWidth() == 8 * size
+           : VT->isPointerTy() && !regions->get(S.region).bytewiseAccess());
   return true;
 }
 
