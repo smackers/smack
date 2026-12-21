@@ -19,6 +19,7 @@ def svcomp_frontend(input_file, args):
   args.lower_varargs = True
   args.summarize_loops = True
   args.zero_init_lambdas = True
+  args.static_init_assumptions = True
   # inlining cannot be combined with --modular or --checked-functions
   if not (args.modular or args.checked_functions):
     args.inline_funcs = True
