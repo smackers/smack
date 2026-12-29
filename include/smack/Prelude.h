@@ -7,6 +7,7 @@
 
 #include "smack/BoogieAst.h"
 #include "smack/SmackRep.h"
+#include "llvm/ADT/Optional.h"
 
 #include <string>
 
@@ -15,7 +16,7 @@ typedef std::list<FuncDecl *> FuncsT;
 
 // function declaration type
 struct Op {
-  enum OpType { Builtin, Inlined, Uninterpreted };
+  enum OpType { Builtin, Inlined, PartialInlined, Uninterpreted };
 
 private:
   const OpType type;
@@ -85,6 +86,17 @@ template <typename EXPRT> struct InlinedOp : public Op {
   static bool classof(const Op *op) { return op->getOpType() == Inlined; }
 };
 
+// inlined functions whose generator may have no body for a bit-width; the
+// function is uninterpreted at a width without one
+struct PartialInlinedOp : public Op {
+  typedef llvm::Optional<const Expr *> (*exprT)(unsigned);
+  exprT func;
+  PartialInlinedOp(exprT func) : Op(PartialInlined), func(func) {}
+  static bool classof(const Op *op) {
+    return op->getOpType() == PartialInlined;
+  }
+};
+
 // uninterpreted functions
 struct UninterpretedOp : public Op {
   UninterpretedOp() : Op(Uninterpreted) {}
@@ -108,7 +120,6 @@ struct TypeGen : public Gen {
   virtual void generatePreds(std::stringstream &s) const = 0;
   virtual void generateMemOps(std::stringstream &s) const = 0;
   virtual void generateConvOps(std::stringstream &s) const = 0;
-  virtual void generateExtractValueFuncs(std::stringstream &s) const = 0;
   virtual ~TypeGen(){};
 };
 
@@ -126,7 +137,6 @@ struct IntOpGen : public TypeGen {
   void generatePreds(std::stringstream &s) const override;
   void generateMemOps(std::stringstream &s) const override;
   void generateConvOps(std::stringstream &s) const override;
-  void generateExtractValueFuncs(std::stringstream &s) const override;
   void generateBvIntConvs(std::stringstream &s) const;
   void generate(std::stringstream &s) const override;
 };
@@ -139,7 +149,6 @@ struct PtrOpGen : public TypeGen {
   void generatePreds(std::stringstream &s) const override;
   void generateMemOps(std::stringstream &s) const override;
   void generateConvOps(std::stringstream &s) const override;
-  void generateExtractValueFuncs(std::stringstream &s) const override;
   void generatePtrNumConvs(std::stringstream &s) const;
   void generate(std::stringstream &s) const override;
 };
@@ -159,7 +168,6 @@ struct FpOpGen : public TypeGen {
   void generatePreds(std::stringstream &s) const override;
   void generateMemOps(std::stringstream &s) const override;
   void generateConvOps(std::stringstream &s) const override;
-  void generateExtractValueFuncs(std::stringstream &s) const override;
   void generateFpIntConv(std::stringstream &s) const;
   void generate(std::stringstream &s) const override;
 };

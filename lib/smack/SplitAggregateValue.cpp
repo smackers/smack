@@ -8,6 +8,22 @@ namespace smack {
 
 using namespace llvm;
 
+namespace SplitAggregateValueMetadata {
+const char MemoryAccess[] = "split.aggregate.memory_access";
+const char WholeMemoryAccess[] = "split.aggregate.whole_memory_access";
+} // namespace SplitAggregateValueMetadata
+
+namespace {
+void markSplitAggregateAccess(Instruction *I, bool checkWholeAccess) {
+  auto &C = I->getContext();
+  auto *Marker =
+      MDNode::get(C, ConstantAsMetadata::get(ConstantInt::getTrue(C)));
+  I->setMetadata(SplitAggregateValueMetadata::MemoryAccess, Marker);
+  if (checkWholeAccess)
+    I->setMetadata(SplitAggregateValueMetadata::WholeMemoryAccess, Marker);
+}
+} // namespace
+
 std::vector<Value *> getFirsts(SplitAggregateValue::IndexT lst) {
   std::vector<Value *> ret;
   for (auto &p : lst)
@@ -34,7 +50,7 @@ bool SplitAggregateValue::runOnFunction(Function &F) {
           visitAggregateValue(nullptr, li->getType(), idx, info, C);
           IRBuilder<> irb(li);
           li->replaceAllUsesWith(splitAggregateLoad(
-              li->getType(), li->getPointerOperand(), info, irb));
+              li->getType(), li->getPointerOperand(), info, irb, true));
           toRemove.push_back(li);
         }
       } else if (StoreInst *si = dyn_cast<StoreInst>(&I)) {
@@ -44,25 +60,8 @@ bool SplitAggregateValue::runOnFunction(Function &F) {
                               info, C);
           IRBuilder<> irb(si);
           splitAggregateStore(si->getPointerOperand(), si->getValueOperand(),
-                              info, irb);
+                              info, irb, true);
           toRemove.push_back(si);
-        }
-      } else if (ReturnInst *ri = dyn_cast<ReturnInst>(&I)) {
-        Value *V = ri->getReturnValue();
-        if (isConstantAggregate(V)) {
-          visitAggregateValue(cast<Constant>(V), V->getType(), idx, info, C);
-          splitConstantReturn(ri, info);
-        }
-      } else if (CallInst *ci = dyn_cast<CallInst>(&I)) {
-        for (unsigned i = 0; i < ci->getNumArgOperands(); ++i) {
-          Value *arg = ci->getArgOperand(i);
-          if (isConstantAggregate(arg)) {
-            info.clear();
-            idx.clear();
-            visitAggregateValue(cast<Constant>(arg), arg->getType(), idx, info,
-                                C);
-            splitConstantArg(ci, i, info);
-          }
         }
       }
     }
@@ -73,64 +72,44 @@ bool SplitAggregateValue::runOnFunction(Function &F) {
   return true;
 }
 
-bool SplitAggregateValue::isConstantAggregate(Value *V) {
-  // we do not want to touch vector type here since there is
-  // special support for it
-  if (V && (V->getType()->isStructTy() || V->getType()->isArrayTy()))
-    return isa<ConstantAggregate>(V) || isa<ConstantAggregateZero>(V);
-  else
-    return false;
-}
-
 Value *SplitAggregateValue::splitAggregateLoad(Type *T, Value *P,
                                                std::vector<InfoT> &info,
-                                               IRBuilder<> &irb) {
+                                               IRBuilder<> &irb,
+                                               bool preserveWholeAccessCheck) {
   Value *V = UndefValue::get(T);
+  bool checkWholeAccess = preserveWholeAccessCheck;
   for (auto &e : info) {
     IndexT idxs = std::get<0>(e);
-    V = irb.CreateInsertValue(
-        V, irb.CreateLoad(irb.CreateGEP(P, ArrayRef<Value *>(getFirsts(idxs)))),
-        ArrayRef<unsigned>(getSeconds(idxs)));
+    Value *p = irb.CreateGEP(T, P, ArrayRef<Value *>(getFirsts(idxs)));
+    auto *load = irb.CreateLoad(
+        p->getType()->getScalarType()->getPointerElementType(), p);
+    markSplitAggregateAccess(load, checkWholeAccess);
+    checkWholeAccess = false;
+    V = irb.CreateInsertValue(V, load, ArrayRef<unsigned>(getSeconds(idxs)));
   }
   return V;
 }
 
 void SplitAggregateValue::splitAggregateStore(Value *P, Value *V,
                                               std::vector<InfoT> &info,
-                                              IRBuilder<> &irb) {
+                                              IRBuilder<> &irb,
+                                              bool preserveWholeAccessCheck) {
+  bool checkWholeAccess = preserveWholeAccessCheck;
   for (auto &e : info) {
     IndexT idxs = std::get<0>(e);
     Constant *c = std::get<1>(e);
     std::vector<Value *> vidxs = getFirsts(idxs);
+    Type *T = P->getType()->getScalarType()->getPointerElementType();
+    Value *p = irb.CreateGEP(T, P, ArrayRef<Value *>(vidxs));
+    StoreInst *store;
     if (c)
-      irb.CreateStore(c, irb.CreateGEP(P, ArrayRef<Value *>(vidxs)));
+      store = irb.CreateStore(c, p);
     else
-      irb.CreateStore(
-          irb.CreateExtractValue(V, ArrayRef<unsigned>(getSeconds(idxs))),
-          irb.CreateGEP(P, ArrayRef<Value *>(vidxs)));
+      store = irb.CreateStore(
+          irb.CreateExtractValue(V, ArrayRef<unsigned>(getSeconds(idxs))), p);
+    markSplitAggregateAccess(store, checkWholeAccess);
+    checkWholeAccess = false;
   }
-}
-
-Value *SplitAggregateValue::createInsertedValue(IRBuilder<> &irb, Type *T,
-                                                std::vector<InfoT> &info,
-                                                Value *V) {
-  Value *box = irb.CreateAlloca(T);
-  splitAggregateStore(box, V, info, irb);
-  return splitAggregateLoad(T, box, info, irb);
-}
-
-void SplitAggregateValue::splitConstantReturn(ReturnInst *ri,
-                                              std::vector<InfoT> &info) {
-  IRBuilder<> irb(ri);
-  Type *T = ri->getReturnValue()->getType();
-  ri->setOperand(0, createInsertedValue(irb, T, info, ri->getReturnValue()));
-}
-
-void SplitAggregateValue::splitConstantArg(CallInst *ci, unsigned i,
-                                           std::vector<InfoT> &info) {
-  IRBuilder<> irb(ci);
-  Type *T = ci->getArgOperand(i)->getType();
-  ci->setArgOperand(i, createInsertedValue(irb, T, info, ci->getArgOperand(i)));
 }
 
 void SplitAggregateValue::visitAggregateValue(Constant *baseVal, Type *T,
@@ -167,6 +146,5 @@ char SplitAggregateValue::ID = 0;
 
 // Register the pass
 static RegisterPass<SplitAggregateValue>
-    X("split-aggregate-values",
-      "Split Load/Store/ConstantReturn of Aggregate Types");
+    X("split-aggregate-values", "Split Load/Store of Aggregate Types");
 } // namespace smack

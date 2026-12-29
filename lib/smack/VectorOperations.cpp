@@ -22,8 +22,8 @@ std::string VectorOperations::field(Type *T, unsigned idx) {
   return ss.str();
 }
 
-std::string VectorOperations::selector(Type *T, unsigned idx) {
-  return field(T, idx) + "#" + constructor(T);
+const Expr *VectorOperations::select(Type *T, unsigned idx, const Expr *v) {
+  return Expr::field(v, field(T, idx));
 }
 
 std::list<Decl *> VectorOperations::type(Type *T) {
@@ -31,13 +31,14 @@ std::list<Decl *> VectorOperations::type(Type *T) {
   assert(VT && "expected vector type");
   std::list<Decl *> decls;
 
-  std::list<std::pair<std::string, std::string>> args;
+  // datatype vec.Nxt { mk.vec.Nxt(i0: t, ..., iN-1: t) }
+  std::stringstream ss;
+  ss << "datatype " << rep->type(T) << " { " << constructor(T) << "(";
   for (unsigned i = 0; i < VT->getNumElements(); i++)
-    args.push_back({field(T, i), rep->type(VT->getElementType())});
-
-  decls.push_back(Decl::typee(rep->type(T), "", {Attr::attr("datatype")}));
-  decls.push_back(Decl::function(constructor(T), args, rep->type(T), NULL,
-                                 {Attr::attr("constructor")}));
+    ss << (i ? ", " : "") << field(T, i) << ": "
+       << rep->type(VT->getElementType());
+  ss << ") }";
+  decls.push_back(Decl::code(rep->type(T), ss.str()));
 
   for (auto D : decls)
     rep->addAuxiliaryDeclaration(D);
@@ -55,7 +56,8 @@ const Expr *VectorOperations::constant(const ConstantDataVector *C) {
 const Expr *VectorOperations::constant(const ConstantAggregateZero *C) {
   auto T = C->getType();
   std::list<const Expr *> args;
-  for (unsigned i = 0; i < C->getNumElements(); i++)
+  auto elemCount = C->getElementCount().getFixedValue();
+  for (unsigned i = 0; i < elemCount; i++)
     args.push_back(rep->expr(C->getElementValue(i)));
   return Expr::fn(constructor(T), args);
 }
@@ -72,8 +74,22 @@ FuncDecl *VectorOperations::cast(unsigned OpCode, Type *SrcTy, Type *DstTy) {
   if (!SrcVecTy && DstVecTy && DstVecTy->getNumElements() == 1)
     Body = Expr::fn(constructor(DstVecTy), Expr::id("v"));
   else if (SrcVecTy && SrcVecTy->getNumElements() == 1 && !DstVecTy)
-    Body = Expr::fn(selector(SrcVecTy, 0), Expr::id("v"));
-  else
+    Body = select(SrcVecTy, 0, Expr::id("v"));
+  else if ((OpCode == Instruction::Trunc || OpCode == Instruction::ZExt ||
+            OpCode == Instruction::SExt) &&
+           SrcVecTy && DstVecTy &&
+           CastInst::castIsValid((Instruction::CastOps)OpCode,
+                                 SrcVecTy->getElementType(),
+                                 DstVecTy->getElementType()) &&
+           SrcVecTy->getNumElements() == DstVecTy->getNumElements()) {
+    auto FnBase =
+        rep->opName(Naming::INSTRUCTION_TABLE.at(OpCode),
+                    {SrcVecTy->getElementType(), DstVecTy->getElementType()});
+    std::list<const Expr *> Args;
+    for (unsigned i = 0; i < SrcVecTy->getNumElements(); i++)
+      Args.push_back(Expr::fn(FnBase, select(SrcVecTy, i, Expr::id("v"))));
+    Body = Expr::fn(constructor(DstVecTy), Args);
+  } else
     Body = nullptr;
 
   return Decl::function(FnName, {{"v", rep->type(SrcTy)}}, rep->type(DstTy),
@@ -97,9 +113,8 @@ FuncDecl *VectorOperations::binary(unsigned OpCode, FixedVectorType *T) {
       rep->opName(Naming::INSTRUCTION_TABLE.at(OpCode), {T->getElementType()});
   std::list<const Expr *> Args;
   for (unsigned i = 0; i < T->getNumElements(); i++) {
-    Args.push_back(
-        Expr::fn(FnBase, {Expr::fn(selector(T, i), Expr::id("v1")),
-                          Expr::fn(selector(T, i), Expr::id("v2"))}));
+    Args.push_back(Expr::fn(
+        FnBase, {select(T, i, Expr::id("v1")), select(T, i, Expr::id("v2"))}));
   }
   return Decl::function(FnName, {{"v1", rep->type(T)}, {"v2", rep->type(T)}},
                         rep->type(T), Expr::fn(constructor(T), Args));
@@ -108,33 +123,34 @@ FuncDecl *VectorOperations::binary(unsigned OpCode, FixedVectorType *T) {
 FuncDecl *VectorOperations::cmp(CmpInst::Predicate P, FixedVectorType *T) {
   auto FnName = rep->opName(Naming::CMPINST_TABLE.at(P), {T});
   auto FnBase = rep->opName(Naming::CMPINST_TABLE.at(P), {T->getElementType()});
+  auto RT = FixedVectorType::get(IntegerType::get(T->getContext(), 1),
+                                 T->getNumElements());
   std::list<const Expr *> Args;
   for (unsigned i = 0; i < T->getNumElements(); i++) {
-    Args.push_back(
-        Expr::fn(FnBase, {Expr::fn(selector(T, i), Expr::id("v1")),
-                          Expr::fn(selector(T, i), Expr::id("v2"))}));
+    Args.push_back(Expr::fn(
+        FnBase, {select(T, i, Expr::id("v1")), select(T, i, Expr::id("v2"))}));
   }
-  return Decl::function(
-      FnName, {{"v1", rep->type(T)}, {"v2", rep->type(T)}},
-      rep->type(FixedVectorType::get(IntegerType::get(T->getContext(), 1),
-                                     T->getNumElements())),
-      Expr::fn(constructor(T), Args));
+  return Decl::function(FnName, {{"v1", rep->type(T)}, {"v2", rep->type(T)}},
+                        rep->type(RT), Expr::fn(constructor(RT), Args));
 }
 
 FuncDecl *VectorOperations::cast(CastInst *I) {
   SDEBUG(errs() << "simd-cast: " << *I << "\n");
   auto F = cast(I->getOpcode(), I->getSrcTy(), I->getDestTy());
-  auto G = cast(I->getOpcode(), I->getDestTy(), I->getSrcTy());
-  auto A = inverseAxiom(I->getOpcode(), I->getSrcTy(), I->getDestTy());
-  auto B = inverseAxiom(I->getOpcode(), I->getDestTy(), I->getSrcTy());
   if (isa<FixedVectorType>(I->getSrcTy()))
     type(I->getSrcTy());
   if (isa<FixedVectorType>(I->getDestTy()))
     type(I->getDestTy());
   rep->addAuxiliaryDeclaration(F);
-  rep->addAuxiliaryDeclaration(G);
-  rep->addAuxiliaryDeclaration(A);
-  rep->addAuxiliaryDeclaration(B);
+
+  if (I->getOpcode() == Instruction::BitCast) {
+    auto G = cast(I->getOpcode(), I->getDestTy(), I->getSrcTy());
+    auto A = inverseAxiom(I->getOpcode(), I->getSrcTy(), I->getDestTy());
+    auto B = inverseAxiom(I->getOpcode(), I->getDestTy(), I->getSrcTy());
+    rep->addAuxiliaryDeclaration(G);
+    rep->addAuxiliaryDeclaration(A);
+    rep->addAuxiliaryDeclaration(B);
+  }
   return F;
 }
 
@@ -182,9 +198,9 @@ FuncDecl *VectorOperations::shuffle(Type *T, Type *U, std::vector<int> mask) {
 
     auto idx = (unsigned)m;
     if (idx < N)
-      args.push_back(Expr::fn(selector(T, idx), Expr::id("v1")));
+      args.push_back(select(T, idx, Expr::id("v1")));
     else
-      args.push_back(Expr::fn(selector(T, idx - N), Expr::id("v2")));
+      args.push_back(select(T, idx - N, Expr::id("v2")));
   }
 
   auto V = rep->type(T);
@@ -215,8 +231,7 @@ FuncDecl *VectorOperations::insert(Type *T, Type *IT) {
 
     std::list<const Expr *> args;
     for (unsigned j = 0; j < VT->getNumElements(); j++) {
-      args.push_back(i == j ? Expr::id("x")
-                            : Expr::fn(selector(T, j), Expr::id("v")));
+      args.push_back(i == j ? Expr::id("x") : select(T, j, Expr::id("v")));
     }
 
     rep->addAuxiliaryDeclaration(Decl::axiom(
@@ -256,7 +271,7 @@ FuncDecl *VectorOperations::extract(Type *T, Type *IT) {
     rep->addAuxiliaryDeclaration(Decl::axiom(
         Expr::forall({{"v", V}},
                      Expr::eq(Expr::fn(FN, Expr::id("v"), Expr::lit(i)),
-                              Expr::fn(selector(T, i), Expr::id("v")))),
+                              select(T, i, Expr::id("v")))),
         ss.str()));
   }
 
@@ -266,7 +281,7 @@ FuncDecl *VectorOperations::extract(Type *T, Type *IT) {
 FuncDecl *VectorOperations::load(const Value *V) {
   auto PT = dyn_cast<PointerType>(V->getType());
   assert(PT && "expected pointer type");
-  auto ET = PT->getElementType();
+  auto ET = PT->getPointerElementType();
   type(ET);
 
   auto R = rep->regions->idx(V);
@@ -286,7 +301,7 @@ FuncDecl *VectorOperations::load(const Value *V) {
 FuncDecl *VectorOperations::store(const Value *V) {
   auto PT = dyn_cast<PointerType>(V->getType());
   assert(PT && "expected pointer type");
-  auto ET = PT->getElementType();
+  auto ET = PT->getPointerElementType();
   type(ET);
 
   auto R = rep->regions->idx(V);
