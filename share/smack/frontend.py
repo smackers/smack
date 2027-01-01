@@ -391,7 +391,7 @@ def rust_frontend(input_file, args):
 def default_build_libs(args):
     """Generate LLVM bitcodes for SMACK libraries."""
     bitcodes = []
-    libs = ['smack.c', 'stdlib.c', 'errno.c', 'inet.c', 'smack-rust.c']
+    libs = ['smack.c', 'stdlib.c', 'errno.c', 'smack-rust.c']
 
     if args.pthread:
         libs += ['pthread.c']
@@ -402,6 +402,9 @@ def default_build_libs(args):
     if args.float:
         libs += ['math.c']
         libs += ['fenv.c']
+
+    if args.language == 'svcomp':
+        libs += ['inet.c']
 
     compile_command = default_clang_compile_command(args, True)
     for c in [os.path.join(smack_lib(), c) for c in libs]:

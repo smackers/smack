@@ -2,8 +2,8 @@
 // This file is distributed under the MIT License. See LICENSE for details.
 //
 
-// The byte-order conversions of <arpa/inet.h>. Without a body here, a call
-// to one of them returns an arbitrary value.
+// The byte-order conversions of <arpa/inet.h>, linked in SV-COMP mode only.
+// Without a body here, a call to one of them returns an arbitrary value.
 #include <stdint.h>
 
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
