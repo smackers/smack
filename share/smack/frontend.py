@@ -403,6 +403,9 @@ def default_build_libs(args):
         libs += ['math.c']
         libs += ['fenv.c']
 
+    if args.language == 'svcomp':
+        libs += ['inet.c']
+
     compile_command = default_clang_compile_command(args, True)
     for c in [os.path.join(smack_lib(), c) for c in libs]:
         bc = compile_to_bc(c, compile_command, args)
